@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+.vault_pass
+*.key
+
+# Local tool state
+.terraform/
+*.tfstate
+*.tfstate.*
+.vagrant/
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.save
+*.save.*
+
+# LaTeX build files
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+
+# Separate Git repos used by the GIT workshop
+/GIT/WG-EWICART/
+/GIT/WG-ERWANNW/
+
+/IA
