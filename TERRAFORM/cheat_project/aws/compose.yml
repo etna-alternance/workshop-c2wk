@@ -1,0 +1,5 @@
+services:
+  moto:
+    image: motoserver/moto:5.2.6
+    ports:
+      - "4566:5000"

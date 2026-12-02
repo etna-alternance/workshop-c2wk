@@ -1,0 +1,19 @@
+services:
+  app1:
+    build: .
+    environment:
+      NAME: app1
+
+  app2:
+    build: .
+    environment:
+      NAME: app2
+
+  nginx:
+    image: nginx:1.31-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx:/etc/nginx/conf.d
+      - ./certs:/etc/nginx/certs

@@ -1,0 +1,33 @@
+name: Node.js CI
+
+on:
+  push:
+
+jobs:
+  test:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 26
+    - run: npm ci
+    - run: npm test
+
+  docker:
+
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+    - uses: actions/checkout@v7
+    - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+    - run: docker build -t ghcr.io/${GITHUB_REPOSITORY,,} .
+    - run: docker push ghcr.io/${GITHUB_REPOSITORY,,}

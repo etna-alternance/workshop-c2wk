@@ -1,0 +1,7 @@
+---
+- name: Install k3s server
+  ansible.builtin.shell: curl -sfL https://get.k3s.io | sh -s - server --node-ip {{ ansible_host }} --flannel-iface eth1
+  args:
+    creates: /usr/local/bin/k3s
+  environment:
+    K3S_TOKEN: "{{ k3s_token }}"

@@ -1,0 +1,2 @@
+# m h  dom mon dow   command
+* * * * * cd /home/jean/cron-workshop && ./hello.sh >> cron.log 2>&1

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Workshop CORS</title>
+</head>
+<body>
+    <button onclick="hello()">GET /hello</button>
+    <button onclick="send()">POST /hello</button>
+    <pre id="result"></pre>
+
+    <script>
+        const API = 'http://localhost:8080'
+
+        async function hello() {
+            const res = await fetch(`${API}/hello`)
+            document.getElementById('result').textContent = await res.text()
+        }
+
+        async function send() {
+            const res = await fetch(`${API}/hello`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: 'etna' }),
+            })
+            document.getElementById('result').textContent = await res.text()
+        }
+    </script>
+</body>
+</html>

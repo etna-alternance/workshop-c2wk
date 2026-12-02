@@ -1,0 +1,19 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hello
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - command:
+            - sh
+            - -c
+            - echo "hello from kubernetes, it is $(date)"
+            image: busybox:1.38
+            name: hello
+          restartPolicy: OnFailure
+  schedule: '* * * * *'
+  successfulJobsHistoryLimit: 1

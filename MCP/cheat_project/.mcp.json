@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "todo": {
+      "command": "uv",
+      "args": ["--directory", "todo-mcp", "run", "server.py"],
+      "env": {
+        "TODO_USERNAME": "jean",
+        "TODO_PASSWORD": "password"
+      }
+    }
+  }
+}

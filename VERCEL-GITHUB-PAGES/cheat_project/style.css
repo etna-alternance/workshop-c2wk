@@ -1,0 +1,15 @@
+body {
+    max-width: 600px;
+    margin: 40px auto;
+    padding: 0 20px;
+    font-family: sans-serif;
+    line-height: 1.6;
+}
+
+h1 {
+    color: #2563eb;
+}
+
+a {
+    color: #2563eb;
+}

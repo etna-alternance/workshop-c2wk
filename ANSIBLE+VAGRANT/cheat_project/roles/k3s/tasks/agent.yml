@@ -1,0 +1,8 @@
+---
+- name: Install k3s agent
+  ansible.builtin.shell: curl -sfL https://get.k3s.io | sh -s - agent --node-ip {{ ansible_host }} --flannel-iface eth1
+  args:
+    creates: /usr/local/bin/k3s
+  environment:
+    K3S_URL: "https://{{ hostvars[groups['server'][0]].ansible_host }}:6443"
+    K3S_TOKEN: "{{ k3s_token }}"

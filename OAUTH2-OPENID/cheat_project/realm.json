@@ -1,0 +1,21 @@
+{
+    "realm": "etna",
+    "enabled": true,
+    "clients": [
+        {
+            "clientId": "etna-app",
+            "secret": "etna-client-secret",
+            "redirectUris": ["http://localhost:8120/callback"]
+        }
+    ],
+    "users": [
+        {
+            "username": "jean",
+            "email": "jean@etna.local",
+            "firstName": "Jean",
+            "lastName": "Dupont",
+            "enabled": true,
+            "credentials": [{ "type": "password", "value": "password" }]
+        }
+    ]
+}

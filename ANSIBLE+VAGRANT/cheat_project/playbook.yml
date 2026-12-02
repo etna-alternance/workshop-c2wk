@@ -1,0 +1,21 @@
+---
+- hosts: k3s
+  become: true
+  roles:
+    - k3s
+
+- name: Install k3s server
+  hosts: server
+  become: true
+  tasks:
+    - ansible.builtin.import_role:
+        name: k3s
+        tasks_from: server
+
+- name: Install k3s agents
+  hosts: agent
+  become: true
+  tasks:
+    - ansible.builtin.import_role:
+        name: k3s
+        tasks_from: agent

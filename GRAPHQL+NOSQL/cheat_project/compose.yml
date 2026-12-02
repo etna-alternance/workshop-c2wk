@@ -1,0 +1,8 @@
+services:
+  mongo:
+    image: mongo:9
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: etna-admin
+      MONGO_INITDB_ROOT_PASSWORD: etna-password

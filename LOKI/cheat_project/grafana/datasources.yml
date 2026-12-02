@@ -1,0 +1,6 @@
+apiVersion: 1
+
+datasources:
+  - name: Loki              # name shown into the interface
+    type: loki              # which kind of data source
+    url: http://loki:3100

@@ -1,0 +1,6 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus        # name shown into the interface
+    type: prometheus        # which kind of data source
+    url: http://prometheus:9090
