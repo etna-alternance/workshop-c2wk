@@ -15,8 +15,18 @@ remember is that Kafka keeps the messages on its disk after they are read, so
 they can be read again, by someone else or later, that's what makes it
 different from a simple queue.
 
-In this workshop we will launch a Kafka with Docker, send and read messages by
-hand with the tools that come with it, then create a fake shop of 3
+Why do we need it ? In a shop made of several services, the `cart` calls the
+`payment` directly, so if the `payment` is down or slow, the `cart` is too, and
+each service has to know all the others. With a broker, the `cart` only drops a
+message and moves on, the one who needs it reads it when it wants, even later,
+and many readers can read the same message. The price is one more server to
+run, and a message that is read later is not an answer: you don't know right
+away if it worked. That's why into this workshop the `cart` still calls the
+`payment` directly, it needs the answer now, and we use Kafka for what can wait:
+the logs.
+
+In this workshop we will launch a Kafka with Docker, create a topic with
+the tools that come with it, then create a fake shop of 3
 micro-services in `Node.JS` (`items`, `cart` and `payment`) that send all their
 logs into a `logs` topic, and one `log-aggregator` that reads them all in one
 place.
@@ -30,39 +40,83 @@ and let's find the command, if you look to the "Quick start" part you can see:
 docker run -d --name broker apache/kafka:latest
 ```
 
-It works, tho we don't want to remember this command and the port is not
-reachable from our machine, so let's write the same thing into a `compose.yml`
-file:
+It works, tho we don't want to remember this command (you can remove this one
+with `docker rm -f broker`), the port is not reachable from our machine, and the
+default configuration only works for the tools inside its own container. Same
+page, the "Overriding the default broker configuration" part gives us a
+`docker-compose.yml` with everything that we have to write (if you override
+*any* configuration, *none* of the defaults is used), let's keep what we need
+into our `compose.yml`:
 
 ```yaml
 services:
   kafka:
     image: apache/kafka:4.4.0
     ports:
-      - "9092:9092"
+      - "127.0.0.1:9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:19092,PLAINTEXT_HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+volumes:
+  kafka-data:
 ```
 
-We've defined here a `kafka` service, using the version `4.4.0` of the image,
-and we open the `9092` port which is the default one of Kafka. Now you can
-launch your Kafka !
+Each environment variable is a line of the configuration file, `KAFKA_` and the
+name in capitals with `_` in place of the `.`: `KAFKA_ADVERTISED_LISTENERS` is
+`advertised.listeners`. We will not overexplain every line, the node id, the
+roles (`broker` stores the messages, `controller` manages the cluster, here the
+same container does both) and the quorum are the basic ones of a Kafka alone.
+The ones to know:
+
+- `KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1`, Kafka wants 3 copies of the
+  offsets of the consumers by default and we only have one server.
+- `KAFKA_LOG_DIRS`, the folder where Kafka writes the messages, we put a volume
+  on it so they survive the container.
+- the listeners, Kafka listens on 3 ports and gives to the clients the address
+  of `advertised.listeners`: `PLAINTEXT` on `19092` gives `kafka:19092` to our
+  future containers, `PLAINTEXT_HOST` on `9092` gives `localhost:9092` to our
+  machine (it's the port that we open, with `127.0.0.1` so the rest of the
+  network can't reach it), and `CONTROLLER` on `9093` is for Kafka itself.
+
+>[!WARNING]
+>A Kafka client first asks the address that we give it the list of the Kafka
+>servers, then it connects to the addresses that Kafka gives back. With only
+>`localhost:9092` advertised, the shop answers very slowly, no log arrives into
+>Kafka, and `docker compose logs cart` gives
+>`NetworkError: Connection to localhost:9092 failed`: into the `cart` container
+>`localhost` is the cart itself. That's why there are two addresses.
+
+Now you can launch your Kafka !
 
 ```shell
 docker compose up -d
 ```
+
+>[!WARNING]
+>Kafka needs about 3 seconds after `up -d` to accept connections. A command
+>sent before prints
+>`Connection to node -1 (localhost/127.0.0.1:9092) could not be established.
+>Node may not be available.`
+>and retries by itself, if it keeps repeating, wait a few seconds and launch
+>the command again.
 
 >[!NOTE]
 >Kafka used to need a second tool, ZooKeeper, to run. Since the version `4`
 >it's gone, Kafka manages itself (this mode is named KRaft), and this image runs
 >everything into one container.
 
-#### Create a topic by hand
-
-Kafka comes with its own tools, they are already into the container, so let's
-open a shell into the folder where they are:
-
-```shell
-docker compose exec --workdir /opt/kafka/bin kafka sh
-```
+#### Create the topic
 
 Everything we send to Kafka goes into a topic, let's read what the
 [Kafka introduction](https://kafka.apache.org/intro) says about it:
@@ -73,26 +127,27 @@ Everything we send to Kafka goes into a topic, let's read what the
 >
 >https://kafka.apache.org/intro
 
-So let's create our `logs` topic:
+Kafka comes with its own tools, they are already into the container. The shop
+will write into a `logs` topic, so let's create it:
 
 ```shell
-./kafka-topics.sh --bootstrap-server localhost:9092 --create --topic logs --partitions 3
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic logs --partitions 3
 ```
 
 `--bootstrap-server` is the address of the Kafka to talk to, here we are into
 its container so it's `localhost`. Then `--partitions 3` cuts our topic into 3
 parts, named partitions, each message goes into only one of them. With several
-partitions, several Kafka servers and several readers can share the work, we
-only have one server but we will see the readers later.
+partitions, several Kafka servers and several readers can share the work, here
+we only have one server.
 
 You can check what Kafka created:
 
 ```shell
-./kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic logs
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic logs
 ```
 
 ```txt
-Topic: logs	TopicId: zTe9W8yqTcesdnVyKQ5X7A	PartitionCount: 3	ReplicationFactor: 1	Configs: min.insync.replicas=1,segment.bytes=1073741824
+Topic: logs	TopicId: OrGUz9UEQxWB1JAAgqygbw	PartitionCount: 3	ReplicationFactor: 1	Configs: min.insync.replicas=1
 	Topic: logs	Partition: 0	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 
 	Topic: logs	Partition: 1	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 
 	Topic: logs	Partition: 2	Leader: 1	Replicas: 1	Isr: 1	Elr: 	LastKnownElr: 
@@ -100,95 +155,11 @@ Topic: logs	TopicId: zTe9W8yqTcesdnVyKQ5X7A	PartitionCount: 3	ReplicationFactor:
 
 Our 3 partitions, `0`, `1` and `2`, all on the Kafka number `1` (the only one).
 
-#### Send and read messages by hand
-
-The one who writes into a topic is a producer, the one who reads is a consumer.
-Open a second terminal, open the same shell into the container and launch a
-consumer on our topic:
-
-```shell
-docker compose exec --workdir /opt/kafka/bin kafka sh
-```
-
-```shell
-./kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic logs --formatter-property print.partition=true --formatter-property print.offset=true --formatter-property print.key=true
-```
-
-It waits for messages, the `--formatter-property` options only ask it to print
-more than the message itself, we will see why just after.
-
-Now go back to your first terminal and launch a producer:
-
-```shell
-./kafka-console-producer.sh --bootstrap-server localhost:9092 --topic logs --reader-property parse.key=true --reader-property key.separator=:
-```
-
-It waits for you at a `>` prompt, each line that you write is a message. With
-the `--reader-property` options, what is before the `:` is the key of the
-message, let's say that the key is the name of the service that sends it.
-Write those 3 lines, one by one:
-
-```txt
->cart:keyboard added
->payment:payment accepted
->cart:cart emptied
-```
-
-And look at your second terminal:
-
-```txt
-The consumer rebalance protocol (KIP-848) is production-ready! Set group.protocol=consumer to try it out. See https://kafka.apache.org/documentation/#consumer_rebalance_protocol
-Partition:0	Offset:0	cart	keyboard added
-Partition:2	Offset:0	payment	payment accepted
-Partition:0	Offset:1	cart	cart emptied
-```
-
-Don't mind the first line, it's only an information about something we don't
-use. Let's decrypt the others:
-
-- `Partition:0`, the partition where the message went. Kafka chooses it from
-  the key, so all the `cart` messages are into the partition `0`, and the
-  `payment` one into the `2`.
-- `Offset:0`, the position of the message into its partition, `0` is the
-  first one, `1` the second one... Each partition counts its own offsets.
-- `cart`, the key, then the message itself.
-
-Now stop the consumer with `CTRL+C` and launch it again with `--from-beginning`
-at the end:
-
-```shell
-./kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic logs --formatter-property print.partition=true --formatter-property print.offset=true --formatter-property print.key=true --from-beginning
-```
-
-```txt
-The consumer rebalance protocol (KIP-848) is production-ready! Set group.protocol=consumer to try it out. See https://kafka.apache.org/documentation/#consumer_rebalance_protocol
-Partition:0	Offset:0	cart	keyboard added
-Partition:0	Offset:1	cart	cart emptied
-Partition:2	Offset:0	payment	payment accepted
-```
-
-The interesting part is that our messages are still here, they were already
-read, and Kafka gives them back. Also look at the order: it's not the order in
-which we wrote them, Kafka reads partition by partition. Keep in mind that the
-order is guaranteed only inside a partition, that's why we put the same key on
-the messages that must stay in order.
-
-So how long does Kafka keep them ? The default configuration is into the
-container:
-
-```shell
-grep retention.hours= /opt/kafka/config/server.properties
-```
-
-```txt
-log.retention.hours=168
-```
-
-`168` hours, so 7 days, then the old messages are deleted, read or not. It's
-named the retention, and it can be changed for each topic.
-
-You can stop the consumer and the producer with `CTRL+C`, and leave the shells
-with `exit`.
+>[!NOTE]
+>The same folder holds `kafka-console-producer.sh` and
+>`kafka-console-consumer.sh`, to type messages and read them in a terminal. We
+>will not use them, our Node.JS services are the producers and our aggregator
+>is the consumer.
 
 #### Define the shop
 
@@ -200,6 +171,9 @@ npm init -y
 npm pkg set type=module
 npm i -E express@5.3.0 @platformatic/kafka@2.20.0
 ```
+
+The `npm pkg set type=module` line lets us use `import`, the last one installs
+Express and the Kafka client.
 
 For the client we take [`@platformatic/kafka`](https://github.com/platformatic/kafka):
 `kafkajs`, the famous one, has no release since 2023, and the Confluent one
@@ -236,7 +210,7 @@ you can see:
 >
 >https://github.com/platformatic/kafka#producer
 
-The same as our console producer: an address, a topic, a key and a value.
+An address, a topic, a key and a value.
 At the top of the project let's create a `logger.js` file, with a `log`
 function that all our services will use:
 
@@ -265,7 +239,8 @@ export async function log(service, level, message) {
 
 We've defined here a log line as a JSON with the service, the level (`info`,
 `warn`, `error`), the message and the date, sent into the `logs` topic with the
-name of the service as key, so each service keeps its order like we saw.
+name of the service as key, so each service keeps its order (more about it
+just after).
 
 The address is `kafka:19092`, our services will be into containers, and the
 containers of a `compose.yml` find each other with the name of the service. We
@@ -426,98 +401,15 @@ EXPOSE 8080
 
 There is no `CMD` at the end, the same image holds the 3 services, so it's the
 `compose.yml` that will say which file to launch for each with `command`.
-
-#### Define the listeners
-
-Before launching the shop, our Kafka needs one change. A Kafka client doesn't
-only talk to the address that we give it: it first asks this address the list
-of the Kafka servers, then it connects itself to them with the addresses that
-Kafka gives back. Let's see which address our Kafka gives:
-
-```shell
-docker compose exec kafka grep listeners= /opt/kafka/config/server.properties
-```
-
-```txt
-listeners=PLAINTEXT://:9092,CONTROLLER://:9093
-advertised.listeners=PLAINTEXT://localhost:9092
-```
-
-`listeners` is where Kafka listens, `advertised.listeners` is the address that
-it gives to the clients, here `localhost:9092`. It's fine for the tools into
-its own container, tho into the `cart` container `localhost` is the cart
-itself, and nobody listens on its `9092` port.
-
->[!WARNING]
->If you keep this configuration and put `kafka:9092` into the `logger.js`, the
->shop answers very slowly, no log arrives into Kafka, and
->`docker compose logs cart` gives
->`NetworkError: Connection to localhost:9092 failed`.
-
-So we need to change the configuration, let's go back to the Docker Hub page,
-into the "Overriding the default broker configuration" part:
-
->It's important to note that if you are overriding *any* configuration, then
->*none* of the default configurations will be used.
->
->https://hub.docker.com/r/apache/kafka
-
-And right after it gives us a `docker-compose.yml` with everything that we
-have to write:
-
->```yaml
->services:
->  broker:
->    image: apache/kafka:latest
->    container_name: broker
->    environment:
->      KAFKA_NODE_ID: 1
->      KAFKA_PROCESS_ROLES: broker,controller
->      KAFKA_LISTENERS: PLAINTEXT://localhost:9092,CONTROLLER://localhost:9093
->      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
->      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
->      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
->      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
->      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
->      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
->      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
->      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
->      KAFKA_NUM_PARTITIONS: 3
->```
->
->https://hub.docker.com/r/apache/kafka
-
-Each environment variable is a line of the configuration file, `KAFKA_` and the
-name in capitals with `_` in place of the `.`: `KAFKA_ADVERTISED_LISTENERS` is
-`advertised.listeners`. We don't use transactions and we create our topics by
-hand, so let's remove the `TRANSACTION` lines and `KAFKA_NUM_PARTITIONS`.
-
-We will not overexplain every line, the node id, the roles (`broker` stores the
-messages, `controller` manages the cluster, here the same container does both)
-and the quorum are the basic ones of a Kafka alone. The two to know:
-`KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1`, Kafka wants 3 copies of the
-offsets of the consumers by default and we only have one server, and
-`KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0`, a consumer starts to read without
-waiting 3 seconds.
-
-Now the listeners, our Kafka must give two different addresses: `kafka` to the
-containers and `localhost` to our machine. Same page, into the "Multiple nodes"
-part:
-
->Brokers have two listeners: one for communicating within the Docker network
->and one for connecting from the host machine.
->
->https://hub.docker.com/r/apache/kafka
-
-With this in mind, here is our whole `compose.yml`, with our Kafka
-configuration and the 3 services of the shop:
+Let's add the 3 services between our `kafka` service and the `volumes` part,
+here is the whole `compose.yml`:
 
 ```yaml
 services:
   kafka:
     image: apache/kafka:4.4.0
     ports:
-      - "9092:9092"
+      - "127.0.0.1:9092:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -554,67 +446,12 @@ volumes:
   kafka-data:
 ```
 
-So now, Kafka listens on 3 ports into its container:
-
-- `PLAINTEXT` on `19092`, it gives `kafka:19092` to the clients, for our
-  containers.
-- `PLAINTEXT_HOST` on `9092`, it gives `localhost:9092` to the clients, for our
-  machine (it's the port that we open), and for the tools into its container.
-- `CONTROLLER` on `9093`, for Kafka itself.
-
-`KAFKA_LISTENER_SECURITY_PROTOCOL_MAP` says that our two new names are pure
-`PLAINTEXT` (no encryption), and `KAFKA_LOG_DIRS` is the folder where Kafka
-writes the messages, we put a volume on it so they survive the container.
-
 The 3 services listen on the `8080` port into their container, so we open a
 different port for each on our machine. Now you can launch your shop !
 
 ```shell
 docker compose up -d --build
 ```
-
-The `kafka` container is created again with the new configuration, and the old
-one is removed with our `logs` topic: it was written into the `/tmp` of the old
-container. So let's create it again, now it goes into our volume:
-
-```shell
-docker compose exec --workdir /opt/kafka/bin kafka ./kafka-topics.sh --bootstrap-server localhost:9092 --create --topic logs --partitions 3
-```
-
-```txt
-Created topic logs.
-```
-
->[!NOTE]
->Kafka needs a few seconds to start, if you are fast, the command prints some
->`Connection to node -1 (localhost/127.0.0.1:9092) could not be established`
->warnings before the `Created topic logs.`, don't panic, it waits for Kafka.
-
->[!NOTE]
->[Redpanda](https://www.redpanda.com/) is another broker that speaks the same
->protocol as Kafka, our services and our aggregator work with it without
->changing a line. Only the `kafka` service of the `compose.yml` changes (here
->with the same two listeners), and its tool is `rpk` in place of the
->`kafka-*.sh` scripts:
->
->```yaml
->  kafka:
->    image: redpandadata/redpanda:v26.2.7
->    command:
->      - redpanda start
->      - --mode dev-container
->      - --smp 1
->      - --kafka-addr internal://0.0.0.0:19092,external://0.0.0.0:9092
->      - --advertise-kafka-addr internal://kafka:19092,external://localhost:9092
->    ports:
->      - "9092:9092"
->```
->
->```shell
->docker compose exec kafka rpk topic create logs -p 3
->```
->
->See more here: https://docs.redpanda.com/current/get-started/quick-start/
 
 #### Aggregate the logs
 
@@ -706,13 +543,14 @@ its partition and its offset.
 >[!WARNING]
 >This client needs Node.JS `22.22` or more (check with `node --version`).
 
-Launch it into your second terminal:
+The aggregator keeps running and printing, so launch it into a new terminal
+(let's call it the second one, the first one is where you started the shop):
 
 ```shell
 node log-aggregator.js
 ```
 
-It waits, our new topic is empty. Now from your first terminal let's buy a
+It waits, our new topic is empty. Now from the first terminal let's buy a
 keyboard and a mouse:
 
 ```shell
@@ -721,7 +559,8 @@ curl -X POST http://localhost:8102/cart -H "Content-Type: application/json" -d '
 curl -X POST http://localhost:8102/cart/checkout
 ```
 
-And a screen, over the limit of our fake bank:
+And a screen, over the limit of our fake bank (a successful checkout prints
+`OK`, this one is refused):
 
 ```shell
 curl -X POST http://localhost:8102/cart -H "Content-Type: application/json" -d '{"id": 3}'
@@ -732,49 +571,37 @@ curl -X POST http://localhost:8102/cart/checkout
 [{"id":3,"name":"screen","price":150}]Payment Required
 ```
 
-Look at your second terminal:
+Look at the second terminal:
 
 ```txt
-[partition 1 offset 0] 2026-12-01T13:14:35.429Z info items - item keyboard asked
-[partition 0 offset 0] 2026-12-01T13:14:35.465Z info cart - keyboard added to the cart
-[partition 1 offset 1] 2026-12-01T13:14:35.504Z info items - item mouse asked
-[partition 0 offset 1] 2026-12-01T13:14:35.507Z info cart - mouse added to the cart
-[partition 2 offset 0] 2026-12-01T13:14:35.529Z info payment - payment of 45€ accepted
-[partition 0 offset 2] 2026-12-01T13:14:35.552Z info cart - checkout of 45€ done
-[partition 1 offset 2] 2026-12-01T13:14:35.581Z info items - item screen asked
-[partition 0 offset 3] 2026-12-01T13:14:35.584Z info cart - screen added to the cart
-[partition 2 offset 1] 2026-12-01T13:14:35.594Z error payment - payment of 150€ refused, the card limit is 100€
-[partition 0 offset 4] 2026-12-01T13:14:35.597Z error cart - checkout of 150€ failed
+[partition 0 offset 0] 2026-12-11T10:30:11.413Z info cart - keyboard added to the cart
+[partition 0 offset 1] 2026-12-11T10:30:11.435Z info cart - mouse added to the cart
+[partition 0 offset 2] 2026-12-11T10:30:11.460Z info cart - checkout of 45€ done
+[partition 0 offset 3] 2026-12-11T10:30:11.469Z info cart - screen added to the cart
+[partition 0 offset 4] 2026-12-11T10:30:11.478Z error cart - checkout of 150€ failed
+[partition 1 offset 0] 2026-12-11T10:30:11.390Z info items - item keyboard asked
+[partition 1 offset 1] 2026-12-11T10:30:11.432Z info items - item mouse asked
+[partition 1 offset 2] 2026-12-11T10:30:11.467Z info items - item screen asked
+[partition 2 offset 0] 2026-12-11T10:30:11.448Z info payment - payment of 45€ accepted
+[partition 2 offset 1] 2026-12-11T10:30:11.476Z error payment - payment of 150€ refused, the card limit is 100€
 ```
 
 The logs of our 3 services, in one place, and they keep coming as you call the
-shop. Each service has its own key so its own partition (`items` into the `1`,
-`cart` into the `0`, `payment` into the `2`), and each partition counts its
-offsets.
+shop. Live, the lines are printed in the order they arrive, so your partitions
+can be mixed, only a group that reads from the beginning goes partition by
+partition (we will do it just after).
 
->[!NOTE]
->What we did is named log aggregation, and it's only one of the uses of Kafka,
->let's look at the [official list](https://kafka.apache.org/uses): messaging,
->website activity tracking, metrics, log aggregation, stream processing, event
->sourcing and commit log.
->
->> Kafka works well as a replacement for a more traditional message broker.
->> Message brokers are used for a variety of reasons (to decouple processing
->> from data producers, to buffer unprocessed messages, etc).
->>
->> https://kafka.apache.org/uses
->
->Into our shop, it could be:
->
-> - Messaging, the `cart` sends an `order-paid` message into an `orders` topic
->   after the payment, and a `delivery` service reads it to send the package,
->   even if it was down at this moment.
-> - Website activity tracking, each page seen or item searched goes into a
->   `page-views` topic, to know what the clients look at.
-> - Metrics, each service sends its numbers (requests, errors, time) into a
->   `metrics` topic, for a dashboard.
-> - Stream processing, a service reads `page-views` and writes the top 10 of the
->   items into another topic, every minute.
+Let's decrypt it:
+
+- `partition 0`, the partition where the message went. Kafka chooses it from
+  the key, and our key is the name of the service, so all the `cart` logs are
+  into the partition `0`, the `items` ones into the `1` and the `payment` ones
+  into the `2`.
+- `offset 0`, the position of the message into its partition, `0` is the first
+  one, `1` the second one... Each partition counts its own offsets.
+
+Keep in mind that the order is guaranteed only inside a partition, that's why
+we put the same key on the messages that must stay in order.
 
 #### Read the logs again
 
@@ -785,60 +612,15 @@ node log-aggregator.js
 ```
 
 Nothing, our logs are not printed twice: the `log-aggregator` group already
-read them, Kafka remembers its offsets. You can see them with the tool of the
-container, into your first terminal:
+read them, Kafka remembers its offsets.
 
-```shell
-docker compose exec --workdir /opt/kafka/bin kafka ./kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group log-aggregator
-```
+Now the benefit of Kafka. A second team wants all the logs of the shop for its
+own use, from the beginning. With a classic queue it's too late, a message read
+is a message deleted. With Kafka, a new group starts from its own offsets, and
+our aggregator takes the name of its group from the `GROUP` environment
+variable.
 
-```txt
-GROUP           TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID                                         HOST            CLIENT-ID
-log-aggregator  logs            0          5               5               0               log-aggregator-4ab568fe-ec7e-4bc4-abc0-27824e1caf5b /172.24.0.1     log-aggregator
-log-aggregator  logs            1          3               3               0               log-aggregator-4ab568fe-ec7e-4bc4-abc0-27824e1caf5b /172.24.0.1     log-aggregator
-log-aggregator  logs            2          2               2               0               log-aggregator-4ab568fe-ec7e-4bc4-abc0-27824e1caf5b /172.24.0.1     log-aggregator
-```
-
-`CURRENT-OFFSET` is where the group is, `LOG-END-OFFSET` is where the partition
-is, and `LAG` the difference, how many messages are waiting for this group.
-
-Now open a third terminal and launch a second aggregator, into the same group:
-
-```shell
-node log-aggregator.js
-```
-
-Call the shop again from your first terminal:
-
-```shell
-curl -X POST http://localhost:8102/cart -H "Content-Type: application/json" -d '{"id": 2}'
-curl -X POST http://localhost:8102/cart/checkout
-```
-
-The screen is still into the cart, so the payment is refused again, tho look
-at your two terminals:
-
-```txt
-[partition 0 offset 5] 2026-12-01T13:15:04.626Z info cart - mouse added to the cart
-[partition 2 offset 2] 2026-12-01T13:15:04.642Z error payment - payment of 165€ refused, the card limit is 100€
-[partition 0 offset 6] 2026-12-01T13:15:04.647Z error cart - checkout of 165€ failed
-```
-
-```txt
-[partition 1 offset 3] 2026-12-01T13:15:04.619Z info items - item mouse asked
-```
-
-Each line arrives only into one of them: the 3 partitions are shared between
-the consumers of the group, one has 2 of them and the other one has 1. This
-is how we read faster, more consumers into the same group, up to the number of
-partitions. Stop both aggregators with `CTRL+C`.
-
-So now, a second team wants all the logs of the shop for its own use, from the
-beginning. With a classic queue it's too late, a message read is a message
-deleted. With Kafka, a new group starts from its own offsets, and our
-aggregator takes the name of its group from the `GROUP` environment variable.
-
-And just launch it with a new group, it reads every log since the beginning,
+So just launch it with a new group, it reads every log since the beginning,
 even the ones that the `log-aggregator` group already read !
 
 ```shell
@@ -846,18 +628,34 @@ GROUP=replay node log-aggregator.js
 ```
 
 ```txt
-[partition 0 offset 0] 2026-12-01T13:14:35.465Z info cart - keyboard added to the cart
-[partition 0 offset 1] 2026-12-01T13:14:35.507Z info cart - mouse added to the cart
-[partition 0 offset 2] 2026-12-01T13:14:35.552Z info cart - checkout of 45€ done
-[partition 0 offset 3] 2026-12-01T13:14:35.584Z info cart - screen added to the cart
-[partition 0 offset 4] 2026-12-01T13:14:35.597Z error cart - checkout of 150€ failed
-[partition 0 offset 5] 2026-12-01T13:15:04.626Z info cart - mouse added to the cart
-[partition 0 offset 6] 2026-12-01T13:15:04.647Z error cart - checkout of 165€ failed
-[partition 1 offset 0] 2026-12-01T13:14:35.429Z info items - item keyboard asked
-[partition 1 offset 1] 2026-12-01T13:14:35.504Z info items - item mouse asked
-[partition 1 offset 2] 2026-12-01T13:14:35.581Z info items - item screen asked
-[partition 1 offset 3] 2026-12-01T13:15:04.619Z info items - item mouse asked
-[partition 2 offset 0] 2026-12-01T13:14:35.529Z info payment - payment of 45€ accepted
-[partition 2 offset 1] 2026-12-01T13:14:35.594Z error payment - payment of 150€ refused, the card limit is 100€
-[partition 2 offset 2] 2026-12-01T13:15:04.642Z error payment - payment of 165€ refused, the card limit is 100€
+[partition 0 offset 0] 2026-12-11T10:30:11.413Z info cart - keyboard added to the cart
+[partition 0 offset 1] 2026-12-11T10:30:11.435Z info cart - mouse added to the cart
+[partition 0 offset 2] 2026-12-11T10:30:11.460Z info cart - checkout of 45€ done
+[partition 0 offset 3] 2026-12-11T10:30:11.469Z info cart - screen added to the cart
+[partition 0 offset 4] 2026-12-11T10:30:11.478Z error cart - checkout of 150€ failed
+[partition 1 offset 0] 2026-12-11T10:30:11.390Z info items - item keyboard asked
+[partition 1 offset 1] 2026-12-11T10:30:11.432Z info items - item mouse asked
+[partition 1 offset 2] 2026-12-11T10:30:11.467Z info items - item screen asked
+[partition 2 offset 0] 2026-12-11T10:30:11.448Z info payment - payment of 45€ accepted
+[partition 2 offset 1] 2026-12-11T10:30:11.476Z error payment - payment of 150€ refused, the card limit is 100€
+```
+
+So how long does Kafka keep them ? The default configuration of the broker is
+into the container:
+
+```shell
+docker compose exec kafka grep retention.hours= /opt/kafka/config/broker.properties
+```
+
+```txt
+log.retention.hours=168
+```
+
+`168` hours, so 7 days, then the old messages are deleted, read or not. It's
+named the retention, and it can be changed for each topic.
+
+And you can stop all of it, with its messages:
+
+```shell
+docker compose down -v
 ```

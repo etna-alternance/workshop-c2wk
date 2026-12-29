@@ -8,40 +8,40 @@ Cross-origin resource sharing (CORS) is a mechanism that allows a web page to
 access restricted resources from a server on a domain different than the domain
 that served the web page.
 
-It's the browser that applies it, reading HTTP headers sent by the server; by
-default a page can't read the answers of another website, the server has to
-say who is allowed.
+By default, a page can't read the answers coming from another website, the
+browser blocks them. Why ? Because your browser keeps your cookies, and it can
+send them with a request even when it's another website that asks for it: if
+any page could read any other website, the page of a random website that you
+open could ask your mails or your bank, logged in as you, and read the answer.
+So the browser protects the user, and it's the server that says, with HTTP
+headers, which other websites it trusts.
 
-In this workshop we will create 2 servers with `Node.JS`, an API on the port
-`8080` and a front on the port `3000`, get blocked by the browser, and then
-unblock ourselves, first by hand and then with the `cors` package.
+You meet it as soon as the front and the API are not at the same address (here
+2 ports are enough). If the same server gives both, or if a reverse proxy puts
+them behind the same address, there is no CORS to configure.
+
+In this workshop we will create a small todo list API with `Node.JS` on the
+port `8080` and its front on the port `3000`, get blocked by the browser, and
+unblock it with the `cors` package, looking at what it adds into the headers
+of the answers.
 
 ### Workshop
 
-Initialize the Node.JS project creating the `package.json`
+Initialize the Node.JS project creating the `package.json`, with the `type`
+field to be able to use `import` into our files, and install
+[Express](https://expressjs.com/), it's the only thing we need to create our 2
+servers:
 
 ```shell
 npm init -y
-```
-
-It's a small file, nothing to remove here, tho we need one more field into it,
-the `type` one, to be able to use `import` into our files:
-
-```shell
 npm pkg set type=module
-```
-
-Then install [Express](https://expressjs.com/), it's the only thing we need to
-create our 2 servers:
-
-```shell
 npm i express
 ```
 
 #### Define the API
 
-At the top of the project let's create an `api.js` file, it's pretty straight
-forward, an API with only one route:
+At the top of the project let's create an `api.js` file, a complete API to
+read, add and delete todos, kept into memory:
 
 ```js
 // api.js
@@ -52,8 +52,27 @@ const port = process.env.PORT || 8080
 
 app.use(express.json())
 
-app.get('/hello', (req, res) => {
-    return res.status(200).json({ message: 'hello from the api' })
+let todos = [{ id: 1, text: 'learn CORS' }]
+let nextId = 2
+
+app.get('/todos', (req, res) => {
+    return res.status(200).json(todos)
+})
+
+app.post('/todos', (req, res) => {
+    if (!req.body?.text)
+        return res.sendStatus(400)
+
+    const todo = { id: nextId++, text: req.body.text }
+    todos.push(todo)
+
+    return res.status(201).json(todo)
+})
+
+app.delete('/todos/:id', (req, res) => {
+    todos = todos.filter((todo) => todo.id !== Number(req.params.id))
+
+    return res.sendStatus(204)
 })
 
 app.listen(port, () => {
@@ -61,27 +80,28 @@ app.listen(port, () => {
 })
 ```
 
-We've defined here a `GET /hello` route that answers a JSON message, on the
-port `8080`. Now you can launch your API !
+Nothing about CORS here, it's a classic API. Now you can launch it !
 
 ```shell
 node api.js
 ```
 
-You can check that it answers from another terminal:
+You can check that it works from another terminal:
 
 ```shell
-curl http://localhost:8080/hello
+curl http://localhost:8080/todos
+curl -X POST http://localhost:8080/todos -H "Content-Type: application/json" -d '{"text": "buy milk"}'
 ```
 
 ```txt
-{"message":"hello from the api"}
+[{"id":1,"text":"learn CORS"}]
+{"id":2,"text":"buy milk"}
 ```
 
 #### Define the front
 
-Now we will create the page that is going to call the API, an `index.html`
-with a button:
+Now we will create the page that uses the API, an `index.html` with an input
+to add a todo, and the list where a click on a todo deletes it:
 
 ```html
 <!doctype html>
@@ -91,23 +111,49 @@ with a button:
     <title>Workshop CORS</title>
 </head>
 <body>
-    <button onclick="hello()">GET /hello</button>
-    <pre id="result"></pre>
+    <input id="text">
+    <button onclick="add()">Add</button>
+    <ul id="todos"></ul>
 
     <script>
         const API = 'http://localhost:8080'
 
-        async function hello() {
-            const res = await fetch(`${API}/hello`)
-            document.getElementById('result').textContent = await res.text()
+        async function load() {
+            const res = await fetch(`${API}/todos`)
+            const list = document.getElementById('todos')
+
+            list.replaceChildren()
+            for (const todo of await res.json()) {
+                const item = document.createElement('li')
+                item.textContent = todo.text
+                item.onclick = () => remove(todo.id)
+                list.append(item)
+            }
         }
+
+        async function add() {
+            await fetch(`${API}/todos`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: document.getElementById('text').value }),
+            })
+            load()
+        }
+
+        async function remove(id) {
+            await fetch(`${API}/todos/${id}`, { method: 'DELETE' })
+            load()
+        }
+
+        load()
     </script>
 </body>
 </html>
 ```
 
-When you click on the button, the `hello` function does a `fetch` to our API
-and puts the answer into the `<pre>`, that's all.
+One function by route of our API: `load` does the `GET` and fills the list
+(it's also called when the page opens), `add` does the `POST` and `remove` the
+`DELETE`.
 
 We need a server to serve this page, so let's create a `front.js` file:
 
@@ -134,33 +180,19 @@ Same as the API, but this time on the port `3000` and the only route sends our
 node front.js
 ```
 
-Let's understand the whole structure:
-
-```tree
-.
-├── api.js              # the API, on the port 8080
-├── front.js            # the server of the page, on the port 3000
-├── index.html          # the page that calls the API
-├── node_modules
-├── package-lock.json
-└── package.json
-```
-
 #### Get blocked
 
-Open http://localhost:3000 into your browser, open the console (`F12`) and
-click on the button.
+Open http://localhost:3000 into your browser, open the console (`F12`).
 
-Nothing into the page, and you will have a pretty red error into the console,
-but keep your calm and let's decrypt this long error !
+The list is empty, and you will have a pretty red error into the console, but
+keep your calm and let's decrypt it !
 
 ```txt
-Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remote resource at http://localhost:8080/hello. (Reason: CORS header ‘Access-Control-Allow-Origin’ missing). Status code: 200.
+Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remote resource at http://localhost:8080/todos. (Reason: CORS header ‘Access-Control-Allow-Origin’ missing). Status code: 200.
 ```
 
 - `Same Origin Policy`, the default rule of the browser: a page can only read
-  the answers coming from its own origin.
-- `http://localhost:8080/hello`, what our page tried to read.
+  the answers coming from its own origin, here `http://localhost:3000`.
 - `CORS header ‘Access-Control-Allow-Origin’ missing`, the reason: the API
   never said that our page is allowed to read its answer.
 - `Status code: 200`, the interesting part: the API received the request and
@@ -170,187 +202,39 @@ Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remot
 >[!NOTE]
 >This error is the Firefox one, the other browsers say it with different words
 >but you will always find `Access-Control-Allow-Origin` into it.
-
->[!NOTE]
->An origin is 3 things together: the scheme, the hostname and the port. If one
->of them is different, it's another origin.
 >
-> - `http://localhost:3000` and `http://localhost:3000/whatever` -> same origin
-> - `http://localhost:3000` and `http://localhost:8080` -> different port
-> - `http://localhost:3000` and `https://localhost:3000` -> different scheme
->
-> See more here: https://developer.mozilla.org/en-US/docs/Glossary/Origin
+>An origin is 3 things together: the scheme, the hostname and the port, if one
+>of them is different it's another origin. So `localhost:3000` and
+>`localhost:8080` are 2 different origins.
+>See more here: https://developer.mozilla.org/en-US/docs/Glossary/Origin
 
 So, why did our `curl` work ? CORS is only applied by the browsers, `curl`
-doesn't care about it. Let's do it again with the `-i` option to see the
-headers of the answer:
+doesn't care about it. Keep in mind that CORS protects the users of a
+browser, it doesn't protect your API from anyone.
+
+Let's look at the headers of the answer, with `-i` to print them, and keep
+only the lines with `Access-Control` into them:
 
 ```shell
-curl -i http://localhost:8080/hello
+curl -s -i http://localhost:8080/todos | grep Access-Control
 ```
 
-```txt
-HTTP/1.1 200 OK
-X-Powered-By: Express
-Content-Type: application/json; charset=utf-8
-Content-Length: 32
-```
-
-We can easily see that there is no `Access-Control-Allow-Origin` here, exactly
-what the browser told us.
-
-#### Allow our origin by hand
-
-So the API has to say who can read its answers, and it says it with a header.
-Let's put it by hand first to understand what happens, with a middleware into
-the `api.js`, before the routes:
-
-```js
-app.use((req, res, next) => {
-    console.log(req.method, req.url)
-
-    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:3000')
-    next()
-})
-```
-
-This function is executed before every route: it prints the request (we will
-need it just after), puts the header into the answer, here with the origin of
-our front, and `next()` lets the request continue to the route.
-
-Relaunch the API (`CTRL+C` then `node api.js`), reload the page and click on
-the button, the message is here !
-
->[!WARNING]
->You will see `Access-Control-Allow-Origin: *` everywhere on internet, the `*`
->means that every website can read the answers of your API. It's fine for a
->public API, **NEVER** for an API with users data.
-
-#### The preflight request
-
-Now let's send data to the API, add a `POST /hello` route into the `api.js`:
-
-```js
-app.post('/hello', (req, res) => {
-    const name = req.body?.name || "default_name"
-
-    return res.status(200).json({ message: `hello ${name}` })
-})
-```
-
-And a second button with its function into the `index.html`:
-
-```html
-<!doctype html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <title>Workshop CORS</title>
-</head>
-<body>
-    <button onclick="hello()">GET /hello</button>
-    <button onclick="send()">POST /hello</button>
-    <pre id="result"></pre>
-
-    <script>
-        const API = 'http://localhost:8080'
-
-        async function hello() {
-            const res = await fetch(`${API}/hello`)
-            document.getElementById('result').textContent = await res.text()
-        }
-
-        async function send() {
-            const res = await fetch(`${API}/hello`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: 'etna' }),
-            })
-            document.getElementById('result').textContent = await res.text()
-        }
-    </script>
-</body>
-</html>
-```
-
-Relaunch the API, reload the page and click on the new button, blocked again:
-
-```txt
-Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remote resource at http://localhost:8080/hello. (Reason: header ‘content-type’ is not allowed according to header ‘Access-Control-Allow-Headers’ from CORS preflight response).
-```
-
-Tho, our header is still here, so what is this preflight ? Look into the
-terminal of the API:
-
-```txt
-OPTIONS /hello
-```
-
-We never sent any `OPTIONS` request, the browser did it for us, and our `POST`
-is not even here.
-
->A CORS preflight request is a CORS request that checks to see if the CORS
->protocol is understood and a server is aware using specific methods and
->headers.
->
->https://developer.mozilla.org/en-US/docs/Glossary/Preflight_request
-
-So before a request that is not a basic one (here a `POST` with JSON into it),
-the browser first asks the permission to the API, with 2 questions into the
-headers of the `OPTIONS` request, and it's waiting for 2 headers into the
-answer:
-
-- `Access-Control-Request-Method: POST` -> `Access-Control-Allow-Methods`
-- `Access-Control-Request-Headers: content-type` -> `Access-Control-Allow-Headers`
-
-We only answer `Access-Control-Allow-Origin` for now, so let's add the two
-others into our middleware:
-
-```js
-app.use((req, res, next) => {
-    console.log(req.method, req.url)
-
-    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:3000')   // who can call the API
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST')              // with which methods
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')           // with which headers
-    next()
-})
-```
-
-Relaunch the API and click again on the button, the message is into the page
-and this time we can see both requests into the terminal of the API, the
-preflight and then the real one:
-
-```txt
-OPTIONS /hello
-POST /hello
-```
-
->[!NOTE]
->We didn't define any `OPTIONS` route, Express answers it by itself for the
->routes that exist, our middleware only adds the headers into this answer.
->
->And there was no preflight for our first button because a `GET` without any
->custom header is what we call a "simple request", the browser sends it
->directly. We will not overexplain every case, you may check this:
->
-> - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS
+Nothing, exactly what the browser told us: there is no
+`Access-Control-Allow-Origin` into the answer.
 
 #### Use the cors package
 
-We now know what is behind, so we can stop doing it by hand. Let's look into
-the [Express website](https://expressjs.com/en/resources/middleware/cors.html),
+So the API has to say who can read its answers, and it says it with headers.
+Let's look into the
+[Express website](https://expressjs.com/en/resources/middleware/cors.html),
 there is an official middleware for it, and at the top of the page you can see:
 
 ```shell
 npm install cors
 ```
 
-Let's scrap the doc to find the options we need:
-- https://expressjs.com/en/resources/middleware/cors.html#configuration-options
-
-From there we can replace our middleware by the `cors` one, here is the whole
-`api.js`:
+Let's add it into our `api.js`, with the origin of our front, here is the
+whole file:
 
 ```js
 // api.js
@@ -361,21 +245,29 @@ const app = express()
 const port = process.env.PORT || 8080
 
 app.use(express.json())
+app.use(cors({ origin: 'http://localhost:3000' }))
 
-app.use(cors({
-    origin: 'http://localhost:3000',    // who can call the API
-    methods: ['GET', 'POST'],           // with which methods
-    allowedHeaders: ['Content-Type'],   // with which headers
-}))
+let todos = [{ id: 1, text: 'learn CORS' }]
+let nextId = 2
 
-app.get('/hello', (req, res) => {
-    return res.status(200).json({ message: 'hello from the api' })
+app.get('/todos', (req, res) => {
+    return res.status(200).json(todos)
 })
 
-app.post('/hello', (req, res) => {
-    const name = req.body?.name || "default_name"
+app.post('/todos', (req, res) => {
+    if (!req.body?.text)
+        return res.sendStatus(400)
 
-    return res.status(200).json({ message: `hello ${name}` })
+    const todo = { id: nextId++, text: req.body.text }
+    todos.push(todo)
+
+    return res.status(201).json(todo)
+})
+
+app.delete('/todos/:id', (req, res) => {
+    todos = todos.filter((todo) => todo.id !== Number(req.params.id))
+
+    return res.sendStatus(204)
 })
 
 app.listen(port, () => {
@@ -383,55 +275,71 @@ app.listen(port, () => {
 })
 ```
 
-Same as the previous, but this time the package writes the headers for us:
+Only 2 new lines, the `import` and the `app.use`, our routes didn't change at
+all. A middleware is a function executed before every route, and this one
+doesn't touch our todos, it only adds headers into the answers.
 
-- `origin` -> `Access-Control-Allow-Origin`
-- `methods` -> `Access-Control-Allow-Methods`
-- `allowedHeaders` -> `Access-Control-Allow-Headers`
-
->[!TIP]
->`origin` can also be an array if you have more than one front.
-
->[!NOTE]
->This part is optional but recommended
->
->If your API uses cookies (a session, a JWT...), the browser doesn't send them
->to another origin by default, you have to ask for it into the `fetch`:
->
->```js
->const res = await fetch(`${API}/hello`, { credentials: 'include' })
->```
->
->And the API must accept it, otherwise you are blocked one more time:
->
->```txt
->Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remote resource at http://localhost:8080/hello. (Reason: expected ‘true’ in CORS header ‘Access-Control-Allow-Credentials’).
->```
->
->```js
->app.use(cors({
->    origin: 'http://localhost:3000',    // who can call the API
->    methods: ['GET', 'POST'],           // with which methods
->    allowedHeaders: ['Content-Type'],   // with which headers
->    credentials: true,                  // with the cookies
->}))
->```
->
-> Keep in mind that the browser refuses the `*` origin when you use the
-> credentials, you have to put the real origin of your front.
-
-Relaunch the API, you can check the headers without the browser using this
-command:
+Relaunch the API (`CTRL+C` then `node api.js`) and let's ask the same thing as
+before:
 
 ```shell
-curl -i http://localhost:8080/hello
+curl -s -i http://localhost:8080/todos | grep Access-Control
 ```
 
 ```txt
-HTTP/1.1 200 OK
-X-Powered-By: Express
 Access-Control-Allow-Origin: http://localhost:3000
-Vary: Origin
 ```
 
-And if the header is here, reload the page and just click on both buttons !
+Here it is, the API now tells the browser "the page of `http://localhost:3000`
+is allowed to read my answers", and the browser gives the answer to our page.
+
+For the add and the delete, the package does a little bit more. Before a
+request that is not a simple one (here a `POST` with JSON into it, and a
+`DELETE`), the browser first asks the permission to the API with an `OPTIONS`
+request, what we call the preflight:
+
+>A CORS preflight request is a CORS request that checks to see if the CORS
+>protocol is understood and a server is aware using specific methods and
+>headers.
+>
+>https://developer.mozilla.org/en-US/docs/Glossary/Preflight_request
+
+We never wrote any `OPTIONS` route, the `cors` package answers it for us.
+Let's ask the same question as the browser before a `DELETE`:
+
+```shell
+curl -s -i -X OPTIONS http://localhost:8080/todos/1 -H "Origin: http://localhost:3000" -H "Access-Control-Request-Method: DELETE" | grep Access-Control
+```
+
+```txt
+Access-Control-Allow-Origin: http://localhost:3000
+Vary: Origin, Access-Control-Request-Headers
+Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE
+```
+
+The browser said "I'm `http://localhost:3000` and I want to do a `DELETE`",
+and the API answers who is allowed and with which methods, `DELETE` is into
+the list so the browser sends the real request just after (the `Vary` line is
+only here for the caches, it came with our `grep` because it contains the
+words). For the `POST`,
+the browser also asks for the `Content-Type` header, and the package answers
+it with an `Access-Control-Allow-Headers` header.
+
+>[!TIP]
+>By default the package allows all the methods and the headers that the
+>browser asks for, you can restrict them with the `methods` and
+>`allowedHeaders` options:
+>https://expressjs.com/en/resources/middleware/cors.html#configuration-options
+
+>[!WARNING]
+>Without any option, `app.use(cors())` answers
+>`Access-Control-Allow-Origin: *`, the `*` means that every website can read
+>the answers of your API. It's fine for a public API, **NEVER** for an API with
+>users data.
+
+>[!NOTE]
+>If your API uses cookies (a session, a JWT...), you will also need
+>`credentials: true` into the options and `credentials: 'include'` into the
+>`fetch`, we will not overexplain it here.
+
+And if the headers are here, reload the page and just play with your todos !

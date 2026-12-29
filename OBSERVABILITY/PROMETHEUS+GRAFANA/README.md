@@ -12,9 +12,19 @@ The "pull model" is the thing to remember: our applications don't send anything,
 they only show their numbers on a page and it's Prometheus that comes to read
 it every few seconds.
 
-In this workshop we will create a micro-service with `Node.JS` into Docker,
-show its metrics, first by hand and then with the `@prometheus-io/client`
-package, and launch a Prometheus that reads them every `5` seconds.
+Without it, to know if an application is healthy you read its logs or you
+connect to the server and look: nothing tells you that the memory grows since 3
+days, or that the errors doubled after the last release. A metric is a number
+(requests, errors, memory...) that Prometheus stores every few seconds with its
+date (what we call a time series), so we can draw it, compute on it ("requests
+per second") and see what happened yesterday. The price is that it only keeps
+numbers, not the detail of each event (that is the job of the logs, see the Loki
+workshop), and that each different value of a label creates one more series to
+store.
+
+In this workshop we will create a micro-service with `Node.JS` into Docker
+that shows its metrics with the `@prometheus-io/client` package, and launch a
+Prometheus that reads them every `5` seconds.
 
 ### Workshop
 
@@ -24,7 +34,7 @@ Initialize the Node.JS project creating the `package.json` and install
 ```shell
 npm init -y
 npm pkg set type=module
-npm i express
+npm i express @prometheus-io/client
 ```
 
 >[!WARNING]
@@ -34,23 +44,59 @@ npm i express
 
 #### Define the micro-service
 
-At the top of the project let's create a `server.js` file, with only one route:
+At the top of the project let's create a `server.js` file. The package comes
+from the [Prometheus documentation](https://prometheus.io/docs/instrumenting/clientlibs/),
+there is a list of client libraries, and the one for Node.JS is
+`@prometheus-io/client`. A metric is a name with a number, so here is a
+micro-service with two routes that count how many times they are called:
 
 ```js
 // server.js
 import express from 'express'
+import client from '@prometheus-io/client'
 
 const app = express()
 const port = process.env.PORT || 8080
 
+client.collectDefaultMetrics()
+
+const requests = new client.Counter({
+    name: 'http_requests_total',            // name of the metric
+    help: 'Total of requests received',     // description of the metric
+    labelNames: ['path', 'status'],         // labels to split the metric
+})
+
 app.get('/hello', (req, res) => {
+    requests.inc({ path: '/hello', status: 200 })
+
     return res.status(200).json({ message: 'hello from the micro-service' })
+})
+
+app.get('/error', (req, res) => {
+    requests.inc({ path: '/error', status: 500 })
+
+    return res.sendStatus(500)
+})
+
+app.get('/metrics', async (req, res) => {
+    res.type(client.register.contentType)
+
+    return res.send(await client.register.metrics())
 })
 
 app.listen(port, () => {
     console.log('server started on port', port)
 })
 ```
+
+We've defined here:
+
+`client.collectDefaultMetrics()` adds for free a lot of metrics about the
+Node.JS process (cpu, memory...). Our own metric is a `Counter`, a number that
+can only go up, and `requests.inc` is the `+1` on each call, with labels so the
+same metric is split by `path` and `status`. The `/metrics` route prints
+everything that the package knows, `/metrics` is the path where Prometheus
+looks by default.
 
 Then a `Dockerfile` to put it into a container:
 
@@ -80,7 +126,7 @@ services:
       - "8080:8080"
 ```
 
-Now you can launch your micro-service !
+Now you can launch your micro-service, and call our routes a few times !
 
 ```shell
 docker compose up -d --build
@@ -88,62 +134,44 @@ docker compose up -d --build
 
 ```shell
 curl http://localhost:8080/hello
+curl http://localhost:8080/hello
+curl http://localhost:8080/error
 ```
 
-```txt
-{"message":"hello from the micro-service"}
-```
+#### Show the metrics
 
-#### Show a metric by hand
-
-A metric is just a name with a number. Let's count how many times our route is
-called, and show this number on a `/metrics` route:
-
-```js
-// server.js
-import express from 'express'
-
-const app = express()
-const port = process.env.PORT || 8080
-
-let requests = 0
-
-app.get('/hello', (req, res) => {
-    requests++
-
-    return res.status(200).json({ message: 'hello from the micro-service' })
-})
-
-app.get('/metrics', (req, res) => {
-    res.type('text/plain')
-
-    return res.send(`http_requests_total ${requests}\n`)
-})
-
-app.listen(port, () => {
-    console.log('server started on port', port)
-})
-```
-
-We've defined here a `requests` variable that takes `+1` on each call, and the
-`/metrics` route prints it as pure text: the name of the metric, a space, the
-value. It's the format that Prometheus reads, and `/metrics` is the path where
-it looks by default.
-
-Relaunch the micro-service with the same command, call `/hello` a few times and
-look at the metric:
-
-```shell
-docker compose up -d --build
-```
+Let's look at what the package produces:
 
 ```shell
 curl http://localhost:8080/metrics
 ```
 
+You will have a pretty page with a lot of text but keep your calm, the
+beginning is the default metrics (`33` of them, for the process and the
+Node.JS runtime):
+
 ```txt
-http_requests_total 4
+# HELP process_cpu_user_seconds_total Total user CPU time spent in seconds.
+# TYPE process_cpu_user_seconds_total counter
+process_cpu_user_seconds_total 0.03991
 ```
+
+And ours is at the end:
+
+```shell
+curl -s http://localhost:8080/metrics | tail -4
+```
+
+```txt
+# HELP http_requests_total Total of requests received
+# TYPE http_requests_total counter
+http_requests_total{path="/hello",status="200"} 2
+http_requests_total{path="/error",status="500"} 1
+```
+
+It's pure text, a `HELP` line, a `TYPE` line, then one line per label
+combination: the name of the metric, its labels, a space, the value. It's the
+format that Prometheus reads.
 
 #### Define the Prometheus configuration
 
@@ -245,13 +273,14 @@ services:
   prometheus:
     image: prom/prometheus:v3.16.0
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
 ```
 
-We open the `9090` port to reach its interface, and the `volumes` line puts
-our `prometheus.yml` in place of the default one of the image.
+We open the `9090` port to reach its interface, only from our machine
+(`127.0.0.1`) because it has no password, and the `volumes` line puts our
+`prometheus.yml` in place of the default one of the image.
 
 ```shell
 docker compose up -d
@@ -265,98 +294,21 @@ Then go into the `Query` page, write `http_requests_total` and click on
 `Execute`:
 
 ```txt
-http_requests_total{instance="app:8080", job="app"}    4
+http_requests_total{instance="app:8080", job="app", path="/hello", status="200"}    2
+http_requests_total{instance="app:8080", job="app", path="/error", status="500"}    1
 ```
 
-Our number is here, call `/hello` again, wait `5` seconds and execute the
-query one more time to see it grow. The `Graph` tab shows the history.
+Our numbers are here (`2` and `1`, like our `curl` calls), call `/hello` again,
+wait `5` seconds and execute the query one more time to see it grow. The
+`Graph` tab shows the history.
 
 >[!NOTE]
->The `{instance="app:8080", job="app"}` part are the labels, Prometheus adds
->those two by itself to know where the metric comes from. We will add our own
->just after.
+>`instance` and `job` are labels that Prometheus adds by itself to know where
+>the metric comes from, `path` and `status` are ours.
 
-#### Use the client package
-
-We now know what a metric is, so we can stop writing it by hand. Let's look
-into the [Prometheus documentation](https://prometheus.io/docs/instrumenting/clientlibs/),
-there is a list of client libraries, and the one for Node.JS is
-`@prometheus-io/client`:
-
-```shell
-npm install @prometheus-io/client
-```
-
-Here is the whole `server.js` using it:
-
-```js
-// server.js
-import express from 'express'
-import client from '@prometheus-io/client'
-
-const app = express()
-const port = process.env.PORT || 8080
-
-client.collectDefaultMetrics()
-
-const requests = new client.Counter({
-    name: 'http_requests_total',            // name of the metric
-    help: 'Total of requests received',     // description of the metric
-    labelNames: ['path', 'status'],         // labels to split the metric
-})
-
-app.get('/hello', (req, res) => {
-    requests.inc({ path: '/hello', status: 200 })
-
-    return res.status(200).json({ message: 'hello from the micro-service' })
-})
-
-app.get('/error', (req, res) => {
-    requests.inc({ path: '/error', status: 500 })
-
-    return res.sendStatus(500)
-})
-
-app.get('/metrics', async (req, res) => {
-    res.type(client.register.contentType)
-
-    return res.send(await client.register.metrics())
-})
-
-app.listen(port, () => {
-    console.log('server started on port', port)
-})
-```
-
-Same as the previous, but this time:
-
-- `client.collectDefaultMetrics()` adds for free a lot of metrics about the
-  Node.JS process (cpu, memory...).
-- Our variable becomes a `Counter`, a metric that can only go up, and
-  `requests.inc` is our `requests++`.
-- We give labels to each `inc`, so the same metric is split by `path` and
-  `status`. I've added an `/error` route to have two different values.
-- The `/metrics` route prints everything that the package knows.
-
-Relaunch the micro-service, call `/hello` and `/error` a few times and look at
-`/metrics`:
-
-```shell
-docker compose up -d --build
-```
-
-You will have a pretty page with a lot of text but keep your calm, those are
-the default metrics, ours is at the end:
-
-```txt
-# HELP http_requests_total Total of requests received
-# TYPE http_requests_total counter
-http_requests_total{path="/hello",status="200"} 10
-http_requests_total{path="/error",status="500"} 1
-```
-
-Go back into the `Query` page of Prometheus, we can now filter with our
-labels, and compute things:
+This is the benefit: a counter only says "how many since the start", tho what
+we want to know is "how many per second right now", and Prometheus computes
+it for us. Let's try those queries:
 
 - `http_requests_total{path="/hello"}`, only the calls of `/hello`.
 - `rate(http_requests_total[1m])`, the number of requests per second, computed
@@ -364,10 +316,25 @@ labels, and compute things:
 - `sum by (path) (rate(http_requests_total[1m]))`, the same but grouped by
   `path`.
 
+A `rate` only moves when something happens into the last minute, and our first
+calls were made before Prometheus was launched, so for now the result is empty
+or `0`. Let's call each route once more, wait `5` seconds and run the queries
+again:
+
+```shell
+curl http://localhost:8080/hello
+curl http://localhost:8080/error
+```
+
+The values depend on your timing. Since Prometheus started, `/hello` was
+called twice and `/error` once, so the rate of `/hello` is about the double:
+
+```txt
+{path="/hello"}    0.03636
+{path="/error"}    0.01818
+```
+
 >[!NOTE]
->You may see during a minute a line without any `path`, it's the metric that
->we wrote by hand, Prometheus still remembers it.
->
 >This language is named PromQL, we will not overexplain every function, you
 >may check this:
 >
@@ -384,6 +351,12 @@ the web when connected to supported data sources.
 
 Grafana stores nothing itself, it asks the data to someone else (here our
 Prometheus) and draws it.
+
+Why not only the Prometheus page ? It is made to try a query, tho nothing is
+saved and it only knows Prometheus. In Grafana a graph is kept into a
+dashboard that the whole team opens, and the same dashboard can mix several
+sources (metrics from Prometheus, logs from Loki...). The price is one more
+service to run and to configure.
 
 In this workshop we will add a Grafana to our `compose.yml`, plug Prometheus
 into it from a configuration file, and create a dashboard with the requests
@@ -405,14 +378,14 @@ services:
   prometheus:
     image: prom/prometheus:v3.16.0
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
 
   grafana:
     image: grafana/grafana:13.3.1
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
 ```
@@ -467,9 +440,9 @@ Prometheus:
 sum by (path) (rate(http_requests_total[1m]))
 ```
 
-Click on the blue `Run query` button at the top right, you will have a graph
-with one line per `path`. It's probably flat for now, so let's create some
-traffic from a terminal:
+Click on the blue refresh button at the top right (its tooltip is `Run query`),
+you will have a graph with one line per `path`. It's probably flat for now, so
+let's create some traffic from a terminal:
 
 ```shell
 while true; do curl -s http://localhost:8080/hello > /dev/null; sleep 0.5; done
@@ -481,11 +454,21 @@ last minute.
 
 #### Create the dashboard
 
-Explore is made to search, nothing is saved. To keep our graph, click on
-`Add` > `Add to dashboard` at the top, then `Open dashboard`.
+Explore is made to search, nothing is saved. To keep our graph, first open the
+`Options` under the query and put the `Type` on `Range` (with `Both` each line
+is twice into the dashboard). Then click on `Add` > `Add to dashboard` at the
+top, keep `New dashboard` into the window that opens, then `Open dashboard`.
 
 We now have a dashboard with our graph into a panel, click on `Save` at the
 top right, choose a title and `Save` again.
 
 And if the line is here, stop your loop, call `/error` a few times, click on
 `Refresh` and just watch it !
+
+>[!NOTE]
+>When you are done, stop the containers to free their ports for the next
+>workshop (`-v` also deletes the data):
+>
+>```shell
+>docker compose down -v
+>```

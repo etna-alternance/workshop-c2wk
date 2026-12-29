@@ -1,0 +1,41 @@
+pipeline {
+    agent any
+
+    stages {
+        stage('Node') {
+            agent {
+                docker {
+                    image 'node:26-alpine'
+                    reuseNode true
+                    args '--network jenkins-net'
+                }
+            }
+
+            stages {
+                stage('Install') {
+                    steps {
+                        sh 'npm ci'
+                    }
+                }
+
+                stage('Test') {
+                    steps {
+                        sh 'npm test'
+                    }
+                }
+
+                stage('Intranet') {
+                    steps {
+                        sh 'wget -qO- http://intranet | grep title'
+                    }
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh 'docker build -t app:${BUILD_NUMBER} .'
+            }
+        }
+    }
+}

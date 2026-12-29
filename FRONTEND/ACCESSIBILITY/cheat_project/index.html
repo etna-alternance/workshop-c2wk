@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Etna Shop - Log in</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main>
+        <img src="logo.svg" alt="" width="48" height="48">
+        <h1>Etna Shop</h1>
+        <h2>Welcome back</h2>
+        <p class="hint">Log in to follow your orders.</p>
+
+        <form id="login">
+            <label for="email">Email</label>
+            <input type="email" id="email" autocomplete="email">
+
+            <label for="password">Password</label>
+            <input type="password" id="password" autocomplete="current-password">
+
+            <button type="submit">Log in</button>
+        </form>
+
+        <p id="message"></p>
+
+        <p>No account yet ? <a href="#signup">Create an account</a></p>
+    </main>
+
+    <script>
+        document.getElementById('login').addEventListener('submit', (event) => {
+            event.preventDefault()
+            document.getElementById('message').textContent = 'Welcome back !'
+        })
+    </script>
+</body>
+</html>

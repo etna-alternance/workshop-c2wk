@@ -1,0 +1,4 @@
+localhost {
+    tls /certs/localhost.crt /certs/localhost.key
+    reverse_proxy app:8070
+}

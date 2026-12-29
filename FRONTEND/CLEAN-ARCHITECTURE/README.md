@@ -11,7 +11,9 @@ the database, the UI) outside.
 
 Said more simply: React, the `localStorage` or an API are tools that change
 every few years, the rules of your application (here "a todo can't be empty")
-should not depend on them.
+should not depend on them. When they do, testing a rule needs a browser, and
+changing the storage means rewriting the rules. The price is more folders and
+more files for a small application: it pays when the application grows.
 
 In this workshop we will create a todo list with [React](https://react.dev/),
 first in one single component that does everything, see why we can't test its
@@ -20,14 +22,23 @@ a browser, and change where the todos are stored by modifying one line.
 
 ### Workshop
 
-Initialize the Node.JS project creating the `package.json`:
+Let's initialize the Node.JS project and install everything the front needs
+in one go:
 
 ```shell
 npm init -y
 npm pkg set type=module
+npm i react react-dom
+npm i -D vite @vitejs/plugin-react
+mkdir src
 ```
 
-#### Install React
+`npm init -y` creates the `package.json`, `npm pkg set type=module` lets us
+use `import` into our files, `react` and `react-dom` are the library, and
+`vite` with its React plugin is the tool that builds and serves it. The `src`
+folder is where all our code will live.
+
+#### Configure Vite
 
 Let's look into the
 [React documentation](https://react.dev/learn/build-a-react-app-from-scratch)
@@ -43,13 +54,8 @@ to start a project from scratch, the first step is a build tool:
 > https://react.dev/learn/build-a-react-app-from-scratch#vite
 
 This command creates a full project, with TypeScript, a linter, CSS, images...
-Way too many files for us, so we will install the same pieces ourselves, React
-and Vite with its React plugin:
-
-```shell
-npm i react react-dom
-npm i -D vite @vitejs/plugin-react
-```
+Way too many files for us, so we installed only the same pieces above, and we
+just need the little config files they expect.
 
 The plugin is the thing that lets Vite read the JSX (the HTML into the
 JavaScript of React), and its
@@ -149,12 +155,10 @@ export default App
 
 We will not overexplain React, but this one is a basic one: 3 states (the
 todos, the text of the input, the error), and an `onSubmit` launched when we
-press `Enter` or `Add`. Let's look at what this `onSubmit` really does:
-
-- it applies 2 rules: a title can't be empty, and the same todo can't be
-  there twice,
-- it saves the todos into the `localStorage` of the browser,
-- it updates what we see on the page.
+press `Enter` or `Add`. Let's look at what this `onSubmit` really does: it
+applies 2 rules (a title can't be empty, the same todo can't be there twice),
+saves the todos into the `localStorage` of the browser, then updates what we
+see on the page.
 
 Now you can launch your front !
 
@@ -163,7 +167,7 @@ npx vite
 ```
 
 ```txt
-  VITE v8.3.8  ready in 261 ms
+  VITE v8.4.3  ready in 140 ms
 
   ➜  Local:   http://localhost:5173/
   ➜  Network: use --host to expose
@@ -238,8 +242,8 @@ on its first line: the `localStorage` is given by the browser, and here we are
 into Node.JS.
 
 >[!NOTE]
->With Node.JS 26 the `localStorage` exists but is not set up, so the message
->is a different one, for the same reason:
+>With a recent Node.JS (25 and more) the `localStorage` exists but is not set
+>up, so the message is a different one, for the same reason. With Node.JS 26:
 >
 >```txt
 >"TypeError: Cannot read properties of undefined (reading 'getItem')"
@@ -532,6 +536,8 @@ src/application/todos.js:2:import { createTodo } from '../domain/todo.js'
 ```
 
 One line: `domain` imports nothing, and `application` only imports `domain`.
+We didn't look at the `todos.test.js`, it imports the `memoryTodos` and that's
+fine: a test is like the `main.jsx`, it stands outside and plugs a storage.
 
 #### Change the storage
 
@@ -550,8 +556,13 @@ createRoot(document.getElementById('root')).render(<App repository={memoryTodos(
 
 Add some todos, the rules still answer, and reload: the list is empty, the
 todos were into memory. We changed the storage of the whole application, and
-we didn't touch the rules, the use cases or the component. Tomorrow an
-`apiTodos.js` with a `getAll` and a `saveAll` will be the same story.
+we didn't touch the rules, the use cases or the component.
+
+>[!NOTE]
+>With an API as a storage it's a bit more work: an API answers later, so
+>`getAll` and `saveAll` would give promises, and we would have to add some
+>`await` into the use cases and the component. Tho the rules of the `domain`
+>would still not move.
 
 Put back the `localStorageTodos` into the `src/main.jsx`, then check the
 tests one last time:

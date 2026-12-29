@@ -1,0 +1,25 @@
+services:
+  app:
+    build: .
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    ports:
+      - "8443:443/tcp"
+      - "8443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+    depends_on:
+      - app
+
+  client:
+    image: ghcr.io/macbre/curl-http3:8.17.0
+    # same network as caddy, so "localhost" is the server for this container
+    network_mode: service:caddy
+    user: root
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ./certs:/certs:ro
+    command: sleep infinity

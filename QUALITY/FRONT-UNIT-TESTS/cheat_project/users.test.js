@@ -20,6 +20,7 @@ test('the users are shown', async () => {
     expect(list.children.length).toBe(2)
     expect(list.children[0].textContent).toBe('jean')
 })
+
 test('a name is shown as text, not as HTML', async () => {
     const name = '<img src=x onerror=alert("hacked")>'
 

@@ -8,27 +8,31 @@
 browser and Node.JS: it does the same job as `fetch`, sending requests to an
 API, with a few things done for us (the JSON, the base url, the errors).
 
+With `fetch` alone, each request needs its `JSON.stringify`, its
+`Content-Type` header, its `res.json()`, and a `401` is not an error, so every
+call needs its own `if (!res.ok)`. Axios does all of it once. The price is one
+more dependency to ship, for something the browser already gives.
+
 In this workshop we will write the smallest API possible for an auth page, a
 `register`, a `login` and a `me` route with the users into memory, then a
 React page with 2 inputs and 2 buttons that calls it with `axios`.
 
 ### Workshop
 
-Initialize the Node.JS project creating the `package.json`:
+Let's start the project in one go, the `package.json`, the ES modules and the
+API dependencies:
 
 ```shell
 npm init -y
 npm pkg set type=module
-```
-
-#### Define the API
-
-We need something to register into, so let's install
-[Express](https://expressjs.com/) and the `cors` package:
-
-```shell
 npm i express cors
 ```
+
+`npm init -y` creates the `package.json`, `npm pkg set type=module` lets us use
+`import`, and `npm i` installs [Express](https://expressjs.com/) and the `cors`
+package.
+
+#### Define the API
 
 At the top of the project let's create a `server.js` file:
 
@@ -43,7 +47,7 @@ const port = process.env.PORT || 8080
 app.use(cors())
 app.use(express.json())
 
-const users = []
+const users = [{ username: 'jean', password: 'password' }]
 const sessions = {}
 
 app.post('/register', (req, res) => {
@@ -83,8 +87,8 @@ app.listen(port, () => {
 ```
 
 No database here, the `users` are into an array and the `sessions` into an
-object, so everything is lost when the server stops. Let's decrypt the 3
-routes:
+object, so everything is lost when the server stops, except `jean` who is
+written into the code and is here at each launch. Let's decrypt the 3 routes:
 
 - `POST /register`, adds a user, `400` if a field is missing and `409` if the
   username is already taken.
@@ -98,7 +102,7 @@ we will not overexplain it, the CORS workshop is all about this line.
 
 >[!WARNING]
 >The passwords are stored as they are, **NEVER** do that outside of a workshop,
->the Security workshop shows how to hash them with `bcrypt`.
+>the Web security workshop shows how to hash them with `bcrypt`.
 
 Now you can launch your API !
 
@@ -106,15 +110,13 @@ Now you can launch your API !
 node server.js
 ```
 
-And from another terminal, let's register `jean` and log in:
+And from another terminal, let's log in as `jean`:
 
 ```shell
-curl -X POST http://localhost:8080/register -H "Content-Type: application/json" -d '{"username": "jean", "password": "password"}'
 curl -X POST http://localhost:8080/login -H "Content-Type: application/json" -d '{"username": "jean", "password": "password"}'
 ```
 
 ```txt
-Created
 {"token":"3ae4cae6-e818-4fc7-97d1-ecf8754f6ea4"}
 ```
 
@@ -265,6 +267,19 @@ import Login from './Login.jsx'
 createRoot(document.getElementById('root')).render(<Login />)
 ```
 
+To see what axios saved us, here is the same `login` with only `fetch`:
+
+```js
+const res = await fetch('http://localhost:8080/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+})
+const data = await res.json()
+```
+
+Same request, and we still have to check `res.ok` ourselves. We keep axios.
+
 Keep your API launched, and from another terminal launch your front !
 
 ```shell
@@ -334,6 +349,21 @@ register `marc` a second time, `register failed (409)`.
 state: one store for the whole application, that every component can read,
 and that changes only through actions. [Redux Toolkit](https://redux-toolkit.js.org/)
 is the official way to write it.
+
+Why do we need it ? With `useState` a value lives into one component, so when 2
+components far from each other need it (here the logged user), it goes up to
+their common parent and comes back down through every component between them, as
+props, even the ones that don't care about it. React has an answer for this,
+the `Context`: any component can read the value without the props. Tho when the
+application grows, many components read and change the same values, and when one
+of them is wrong you have no idea of who changed it. With Redux every change is
+an action with a name (`login`, `logout`), written at one place, and a browser
+extension, the Redux DevTools, shows the list of them.
+
+The price is a few files and some vocabulary (slice, action, dispatch). For a
+state used by one component `useState` is enough, and for one logged user the
+`Context` would be enough too: we take it here because it's a small example to
+learn with.
 
 I'm using the previous part of this workshop. Once logged in, we want to show
 `hello marc` and a logout button into another component, so the logged user
@@ -582,7 +612,7 @@ time the store changes, the components that read it are drawn again.
 
 Keep in mind that the store lives into the memory of the page, like our users
 into the memory of the API: reload the page and you're logged out, restart the
-API and nobody exists anymore.
+API and `marc` doesn't exist anymore.
 
 You can check that the API is still answering:
 
@@ -590,7 +620,8 @@ You can check that the API is still answering:
 curl -X POST http://localhost:8080/login -H "Content-Type: application/json" -d '{"username": "jean", "password": "password"}'
 ```
 
-And if you have a token, open http://localhost:5173 and just launch it !
+Keep your API launched, then open http://localhost:5173 and log in. If your
+Vite is stopped, just launch it again !
 
 ```shell
 npx vite

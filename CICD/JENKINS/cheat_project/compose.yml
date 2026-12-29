@@ -1,0 +1,26 @@
+services:
+  jenkins:
+    build: ./jenkins
+    user: root
+    ports:
+      - 127.0.0.1:8080:8080
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  gitea:
+    image: gitea/gitea:1.27.3
+    ports:
+      - 127.0.0.1:3000:3000
+    environment:
+      GITEA__security__INSTALL_LOCK: true
+    volumes:
+      - gitea_data:/data
+
+networks:
+  default:
+    name: jenkins-net
+
+volumes:
+  jenkins_home:
+  gitea_data:

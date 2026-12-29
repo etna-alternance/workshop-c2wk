@@ -1,0 +1,15 @@
+services:
+  mongo:
+    image: mongo:9
+    ports:
+      - "127.0.0.1:27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: etna-admin
+      MONGO_INITDB_ROOT_PASSWORD: etna-password
+
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: etna-admin
+      POSTGRES_PASSWORD: etna-password
+      POSTGRES_DB: workshop

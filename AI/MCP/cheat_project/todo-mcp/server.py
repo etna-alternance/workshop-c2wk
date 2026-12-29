@@ -1,3 +1,4 @@
+# server.py
 import os
 
 import httpx
@@ -10,19 +11,18 @@ mcp = MCPServer("Todo")
 
 
 def call(method: str, path: str, body: dict | None = None, token: str | None = None):
+    """Send a request to the todo API, a 4xx or 5xx becomes a tool error."""
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     response = httpx.request(method, API_URL + path, json=body, headers=headers)
-
     if response.is_error:
         raise ToolError(f"{response.status_code} {response.json()['error']}")
-
     return response.json() if response.content else None
 
 
 def call_as_user(method: str, path: str, body: dict | None = None):
+    """Same as call, logged in with the account of the environment."""
     credentials = {"username": os.environ.get("TODO_USERNAME"), "password": os.environ.get("TODO_PASSWORD")}
     token = call("POST", "/login", credentials)["token"]
-
     return call(method, path, body, token)
 
 
@@ -61,7 +61,6 @@ def update_task(task_id: int, title: str | None = None, description: str | None 
                 done: bool | None = None) -> dict:
     """Change only the given fields of a task."""
     body = {"title": title, "description": description, "done": done}
-
     return call_as_user("PUT", f"/tasks/{task_id}", {key: value for key, value in body.items() if value is not None})
 
 
@@ -69,7 +68,6 @@ def update_task(task_id: int, title: str | None = None, description: str | None 
 def delete_task(task_id: int) -> str:
     """Delete a task, only its owner can do it."""
     call_as_user("DELETE", f"/tasks/{task_id}")
-
     return f"task {task_id} deleted"
 
 
@@ -83,7 +81,6 @@ def add_tag(task_id: int, name: str) -> dict:
 def remove_tag(task_id: int, name: str) -> str:
     """Remove a tag from a task."""
     call_as_user("DELETE", f"/tasks/{task_id}/tags/{name}")
-
     return f"tag {name} removed from task {task_id}"
 
 

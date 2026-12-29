@@ -11,7 +11,11 @@ client's requests to one or more ordinary web servers.
 The client only knows the proxy, it has no idea of how many servers are
 behind, where they are, or on which port. That's why we use it as the single
 door of an infrastructure: one address, one place for the HTTPS, and
-everything else stays hidden.
+everything else stays hidden. Without it, each micro-service is open to the
+world on its own port and has to handle the HTTPS by itself. It can also share
+the requests between several copies of the same service (load balancing). The
+price is one more piece to run, and if it stops, everything behind it is
+unreachable.
 
 In this workshop we will create 2 micro-services with `Node.JS` into Docker,
 and put an [Nginx](https://nginx.org/) in front of them: first with one path
@@ -27,6 +31,9 @@ npm init -y
 npm pkg set type=module
 npm i express
 ```
+
+`npm init -y` creates the `package.json`, `npm pkg set type=module` lets us
+use `import`, and `npm i express` installs the web framework.
 
 #### Define the micro-services
 
@@ -264,6 +271,9 @@ folder of the image, and the only port that is open on our machine is the
 docker compose up -d
 ```
 
+Wait a few seconds, the micro-services are recreated and need a moment to
+answer:
+
 ```shell
 curl http://localhost/app1/
 curl http://localhost/app2/
@@ -324,11 +334,11 @@ docker compose exec nginx nginx -t
 docker compose exec nginx nginx -s reload
 ```
 
-Let's send the `Host` header by hand first to see it working:
+Let's use the real URLs:
 
 ```shell
-curl -H "Host: app1.localhost" http://localhost
-curl -H "Host: app2.localhost" http://localhost
+curl http://app1.localhost
+curl http://app2.localhost
 ```
 
 ```txt
@@ -336,15 +346,10 @@ curl -H "Host: app2.localhost" http://localhost
 {"message":"hello from app2"}
 ```
 
-Same address, same port, same path, and two different micro-services answer,
-only because of this header. Now the real URLs:
-
-```shell
-curl http://app1.localhost
-curl http://app2.localhost
-```
-
 >[!NOTE]
+>In the backstage, `curl` writes the `Host: app1.localhost` header by itself
+>from the URL, and Nginx chooses the micro-service with it.
+>
 >We didn't configure any DNS, every name that ends with `.localhost` goes to
 >your own machine, it works into your browser too.
 >
@@ -457,6 +462,10 @@ curl https://app1.localhost
 ```txt
 curl: (60) SSL certificate OpenSSL verify result: self-signed certificate (18)
 More details here: https://curl.se/docs/sslcerts.html
+
+curl failed to verify the legitimacy of the server and therefore could not
+establish a secure connection to it. To learn more about this situation and
+how to fix it, please visit the webpage mentioned above.
 ```
 
 Don't panic, the HTTPS is working, it's `curl` that refuses our certificate
@@ -482,9 +491,21 @@ curl -I http://app2.localhost
 
 ```txt
 HTTP/1.1 301 Moved Permanently
-Server: nginx/1.31.8
+Server: nginx/1.31.10
+Date: Mon, 14 Dec 2026 10:20:12 GMT
+Content-Type: text/html
+Content-Length: 170
+Connection: keep-alive
 Location: https://app2.localhost/
 ```
 
 And if the `Location` is here, just open http://app2.localhost into your
 browser, accept the warning and look at the URL !
+
+>[!NOTE]
+>When you are done, stop the containers to free their ports for the next
+>workshop (`-v` also deletes the data):
+>
+>```shell
+>docker compose down -v
+>```

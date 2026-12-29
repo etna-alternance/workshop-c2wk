@@ -1,3 +1,4 @@
+// server.js
 import 'dotenv/config'
 import express from 'express'
 import { PrismaPg } from '@prisma/adapter-pg'
@@ -10,6 +11,12 @@ app.use(express.json())
 
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL })
 const prisma = new PrismaClient({ adapter, log: ['query'] })
+
+if (await prisma.user.count() === 0) {
+    await prisma.user.createMany({
+        data: [{ name: 'jean', age: 25 }, { name: 'marc', age: 23 }],
+    })
+}
 
 app.get('/users', async (req, res) => {
     const users = await prisma.user.findMany()

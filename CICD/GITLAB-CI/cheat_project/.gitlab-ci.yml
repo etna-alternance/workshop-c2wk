@@ -8,11 +8,10 @@ test:
 docker:
   stage: deploy
   image: docker:29-cli
-  services:
-    - docker:29-dind
+  tags:
+    - vm
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
-    - docker build -t $CI_REGISTRY_IMAGE .
-    - docker push $CI_REGISTRY_IMAGE
+    - docker build -t localhost:5000/sum-api .
+    - docker push localhost:5000/sum-api

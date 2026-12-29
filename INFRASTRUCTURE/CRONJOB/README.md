@@ -12,6 +12,14 @@ Each user has their own list of jobs, the crontab (cron table): one line per
 job, with when to launch it and what to launch. A small daemon, `cron`, reads
 those lines and wakes up every minute to check if something has to run.
 
+Without it, a backup or a cleaning depends on somebody remembering to type the
+command, or on a script of your own with a `while true; sleep` loop that you
+have to keep alive. With cron, the system does it for you, on time, even when
+nobody is logged in, and it's already installed. The price: cron runs your
+command alone, with almost nothing of your terminal, so a job that works by
+hand can fail silently, we will see it. And if the machine is off at this time,
+the job is skipped.
+
 In this workshop we will write our own crontab on Linux (or WSL), launch a
 small script every minute, make it fail the way it always fails the first
 time, and fix it.
@@ -120,17 +128,17 @@ column. Ours doesn't have it, it's always us.
 Each field is a value that must match the current time, and `*` means "any".
 Let's read a few of them:
 
-- `* * * * *` -> every minute
-- `*/5 * * * *` -> every 5 minutes (minute 0, 5, 10...)
-- `0 9 * * *` -> every day at 9:00
-- `0 9 * * 1-5` -> at 9:00, from monday to friday
-- `30 2 1 * *` -> at 2:30, the first day of each month
+```txt
+* * * * *      # every minute
+*/5 * * * *    # every 5 minutes (minute 0, 5, 10...)
+0 9 * * *      # every day at 9:00
+0 9 * * 1-5    # at 9:00, from monday to friday
+30 2 1 * *     # at 2:30, the first day of each month
+```
 
-And the special characters:
-
-- `1-5` is a range (monday to friday).
-- `*/5` is a step (every 5).
-- `1,15` is a list (the 1st and the 15th).
+We can see the special characters in them: `1-5` is a range (monday to
+friday), `*/5` is a step (every 5), and `1,15` would be a list (the 1st and the
+15th).
 
 >[!TIP]
 >Don't guess, paste your line into https://crontab.guru, it tells you in plain
@@ -224,7 +232,9 @@ let's read them:
 journalctl -u cron --since "10 min ago"
 ```
 
-(If you only see a `Hint` about other users, add `sudo` before.)
+(If you only see a `Hint` about other users, add `sudo` before. Without
+systemd (WSL for example), the same lines are into the syslog: read them with
+`grep CRON /var/log/syslog`.)
 
 ```txt
 Dec 01 10:00:01 ubuntu cron[62]: (jean) RELOAD (crontabs/jean)
@@ -234,29 +244,15 @@ Dec 01 10:00:01 ubuntu CRON[331]: (CRON) info (No MTA installed, discarding outp
 Dec 01 10:00:01 ubuntu CRON[331]: pam_unix(cron:session): session closed for user jean
 ```
 
-Let's decrypt it line by line:
-
-- `RELOAD (crontabs/jean)`, cron saw that our crontab changed and read it again.
-- `session opened for user jean`, cron logs in as us to launch the job.
-- `(jean) CMD (./hello.sh)`, our command was launched, so cron did its job.
-- `No MTA installed, discarding output`, here is our problem.
+Let's decrypt it: `RELOAD (crontabs/jean)` means cron saw that our crontab
+changed and read it again, `session opened for user jean` is cron logging in as
+us to launch the job, and `(jean) CMD (./hello.sh)` tells our command was
+launched, so cron did its job. The last interesting one is `No MTA installed,
+discarding output`, here is our problem.
 
 Remember the sentence of the header: the output of a job is sent by email.
 An MTA is a mail server, we don't have one, so cron throws the output away.
 And our script doesn't print anything when it works, so it was an error.
-
->[!NOTE]
->If your system has `rsyslog` (it's the case on Ubuntu), you also have the
->same lines into the classic log file:
->
->```shell
->grep CRON /var/log/syslog
->```
->
->```txt
->2026-12-01T10:00:01.732070+00:00 ubuntu CRON[333]: (jean) CMD (./hello.sh)
->2026-12-01T10:00:01.733032+00:00 ubuntu CRON[331]: (CRON) info (No MTA installed, discarding output)
->```
 
 #### Catch the output
 
@@ -269,9 +265,8 @@ where we think:
 * * * * * ./hello.sh >> /home/jean/cron-workshop/cron.log 2>&1
 ```
 
-- `>> /home/jean/cron-workshop/cron.log` adds the output at the end of the
-  file.
-- `2>&1` sends the errors (`2`) to the same place as the output (`1`).
+Here `>> /home/jean/cron-workshop/cron.log` adds the output at the end of the
+file, and `2>&1` sends the errors (`2`) to the same place as the output (`1`).
 
 Wait a minute, then:
 
@@ -283,13 +278,12 @@ cat cron.log
 /bin/sh: 1: ./hello.sh: not found
 ```
 
-Now we can see the error, let's decrypt it:
+Now we can see the error, let's decrypt it: `/bin/sh` means cron doesn't use
+our terminal, it launches our line with `sh`, and `./hello.sh: not found` means
+there is no `hello.sh` where cron is.
 
-- `/bin/sh`, cron doesn't use our terminal, it launches our line with `sh`.
-- `./hello.sh: not found`, there is no `hello.sh` where cron is.
-
-The interesting part is the second one: `./` means "into the current folder",
-and cron doesn't start into our folder, it starts into our home folder
+The interesting part is the `./`: it means "into the current folder", and cron
+doesn't start into our folder, it starts into our home folder
 (`/home/jean`). It's the classic cron trap, a job that works into the terminal
 and not into cron, because cron has none of what our terminal has.
 
@@ -316,8 +310,9 @@ hello from cron, it is Tue Dec  1 10:03:01 UTC 2026
 hello from cron, it is Tue Dec  1 10:04:01 UTC 2026
 ```
 
-A new line every minute, our job works ! And `cron.log` gets no new line while
-nothing goes wrong.
+A new line every minute without anybody typing anything, our job works !
+
+And `cron.log` gets no new line while nothing goes wrong.
 
 >[!NOTE]
 >The folder is not the only thing missing, cron also gives a very small
@@ -327,7 +322,8 @@ nothing goes wrong.
 >```txt
 >HOME=/home/jean
 >LOGNAME=jean
->PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
+>PATH=/usr/bin:/bin
+>LANG=C.UTF-8
 >SHELL=/bin/sh
 >PWD=/home/jean
 >```
@@ -386,6 +382,12 @@ A CronJob is the cron of Kubernetes, the official doc says it in one sentence:
 The difference is that the command doesn't run on a machine that we chose,
 each time it's a new pod that the cluster launches wherever it wants, does its
 work and stops.
+
+With a cron on one machine, if this machine is gone, the job is gone, and
+its crontab is a file that nobody versions. With a CronJob the schedule is a
+YAML file like the rest of the cluster, the cluster finds a node that is alive
+for each run, and every run keeps its own logs. The price: a whole cluster to
+run a command, and the pod of each run needs time to start.
 
 In this workshop we will launch a `busybox` container every minute into a
 k3s cluster, read what it printed, and tell Kubernetes how many old runs it
@@ -452,6 +454,12 @@ same 5 fields as our crontab:
 
 ```shell
 kubectl create cronjob hello --image=busybox:1.38 --schedule="* * * * *" --dry-run=client -o yaml -- sh -c 'echo "hello from kubernetes, it is $(date)"' > k8s/cronjob.yml
+```
+
+Nothing on the screen, it went into the file. Let's read it:
+
+```shell
+cat k8s/cronjob.yml
 ```
 
 ```yaml
@@ -547,10 +555,10 @@ again a bit later:
 
 ```txt
 NAME                  SCHEDULE    TIMEZONE   SUSPEND   ACTIVE   LAST SCHEDULE   AGE
-cronjob.batch/hello   * * * * *   <none>     False     1        4s              14s
+cronjob.batch/hello   * * * * *   <none>     False     0        4s              14s
 
-NAME                       STATUS    COMPLETIONS   DURATION   AGE
-job.batch/hello-29935313   Running   0/1           4s         4s
+NAME                       STATUS     COMPLETIONS   DURATION   AGE
+job.batch/hello-29935313   Complete   1/1           4s         4s
 
 NAME                       READY   STATUS      RESTARTS   AGE
 pod/hello-29935313-5sfgm   0/1     Completed   0          4s
@@ -667,3 +675,11 @@ kubectl get cronjob,jobs,pods
 ```txt
 No resources found in default namespace.
 ```
+
+>[!NOTE]
+>When you are done, stop the containers to free their ports for the next
+>workshop (`-v` also deletes the data):
+>
+>```shell
+>docker compose down -v
+>```

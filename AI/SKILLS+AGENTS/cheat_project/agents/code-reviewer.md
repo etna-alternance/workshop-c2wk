@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Reviews code for the classic student mistakes before a commit. Use it when the user asks for a review of a file or of the staged changes.
+description: Reviews code for the classic student mistakes before a commit. Use it when the user asks for a review of a file.
 tools: Read, Grep, Glob
 model: haiku
 ---

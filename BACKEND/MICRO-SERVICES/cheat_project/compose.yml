@@ -1,0 +1,90 @@
+services:
+  traefik:
+    image: traefik:v3.8
+    command:
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "80:80"
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  users-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: etna-admin
+      POSTGRES_PASSWORD: etna-password
+      POSTGRES_DB: users
+    volumes:
+      - users-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "etna-admin", "-d", "users"]
+      interval: 2s
+      retries: 15
+
+  users:
+    build: ./users
+    environment:
+      DATABASE_URL: postgres://etna-admin:etna-password@users-db:5432/users
+    depends_on:
+      users-db:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.users.rule=PathPrefix(`/users`)"
+
+  cart-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: etna-admin
+      POSTGRES_PASSWORD: etna-password
+      POSTGRES_DB: cart
+    volumes:
+      - cart-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "etna-admin", "-d", "cart"]
+      interval: 2s
+      retries: 15
+
+  cart:
+    build: ./cart
+    environment:
+      DATABASE_URL: postgres://etna-admin:etna-password@cart-db:5432/cart
+    depends_on:
+      cart-db:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.cart.rule=PathPrefix(`/cart`)"
+
+  payment-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: etna-admin
+      POSTGRES_PASSWORD: etna-password
+      POSTGRES_DB: payment
+    volumes:
+      - payment-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "etna-admin", "-d", "payment"]
+      interval: 2s
+      retries: 15
+
+  payment:
+    build: ./payment
+    environment:
+      DATABASE_URL: postgres://etna-admin:etna-password@payment-db:5432/payment
+    depends_on:
+      payment-db:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.payment.rule=PathPrefix(`/payment`)"
+
+volumes:
+  users-data:
+  cart-data:
+  payment-data:

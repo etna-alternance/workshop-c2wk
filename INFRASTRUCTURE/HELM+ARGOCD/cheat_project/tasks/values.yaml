@@ -1,0 +1,7 @@
+replicaCount: 2
+
+image:
+  repository: tasks
+  tag: v1
+
+greeting: hello from the tasks api

@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: etna-admin
+      POSTGRES_PASSWORD: etna-password
+    volumes:
+      - db-data:/var/lib/postgresql
+
+  vault:
+    image: hashicorp/vault:2.0
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: etna-root-token
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_TOKEN: etna-root-token
+
+  api:
+    build: .
+    environment:
+      DB_HOST: db
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${API_TOKEN}
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+      - vault
+
+volumes:
+  db-data:

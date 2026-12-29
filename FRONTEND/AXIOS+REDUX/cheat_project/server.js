@@ -8,7 +8,7 @@ const port = process.env.PORT || 8080
 app.use(cors())
 app.use(express.json())
 
-const users = []
+const users = [{ username: 'jean', password: 'password' }]
 const sessions = {}
 
 app.post('/register', (req, res) => {

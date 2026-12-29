@@ -29,8 +29,10 @@ SELECT table_name FROM information_schema.tables WHERE table_schema = 'public';
 
 -- Insert rows
 
-INSERT INTO users (id, name, age) VALUES (1, 'jean', 25);
-INSERT INTO users (id, name, age) VALUES (2, 'marc', 23);
+INSERT INTO users (id, name, age) VALUES
+(1, 'jean', 25),
+(2, 'marc', 23),
+(3, 'augustin', 31);
 
 SELECT * FROM users;
 
@@ -55,14 +57,6 @@ SELECT * FROM users;
 -- Delete rows
 
 DELETE FROM users WHERE id IN (1);
-
-SELECT * FROM users;
-
--- Insert several rows
-
-INSERT INTO users (id, name, age) VALUES
-(1, 'jean', 25),
-(3, 'augustin', 31);
 
 SELECT * FROM users;
 

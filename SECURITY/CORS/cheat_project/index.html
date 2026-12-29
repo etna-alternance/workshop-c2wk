@@ -5,26 +5,41 @@
     <title>Workshop CORS</title>
 </head>
 <body>
-    <button onclick="hello()">GET /hello</button>
-    <button onclick="send()">POST /hello</button>
-    <pre id="result"></pre>
+    <input id="text">
+    <button onclick="add()">Add</button>
+    <ul id="todos"></ul>
 
     <script>
         const API = 'http://localhost:8080'
 
-        async function hello() {
-            const res = await fetch(`${API}/hello`)
-            document.getElementById('result').textContent = await res.text()
+        async function load() {
+            const res = await fetch(`${API}/todos`)
+            const list = document.getElementById('todos')
+
+            list.replaceChildren()
+            for (const todo of await res.json()) {
+                const item = document.createElement('li')
+                item.textContent = todo.text
+                item.onclick = () => remove(todo.id)
+                list.append(item)
+            }
         }
 
-        async function send() {
-            const res = await fetch(`${API}/hello`, {
+        async function add() {
+            await fetch(`${API}/todos`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: 'etna' }),
+                body: JSON.stringify({ text: document.getElementById('text').value }),
             })
-            document.getElementById('result').textContent = await res.text()
+            load()
         }
+
+        async function remove(id) {
+            await fetch(`${API}/todos/${id}`, { method: 'DELETE' })
+            load()
+        }
+
+        load()
     </script>
 </body>
 </html>

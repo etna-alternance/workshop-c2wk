@@ -1,0 +1,42 @@
+services:
+  server:
+    image: rancher/k3s:v1.37.2-k3s1
+    command: server
+    hostname: server
+    privileged: true
+    tmpfs:
+      - /run
+      - /var/run
+    environment:
+      K3S_TOKEN: etna-token
+      K3S_KUBECONFIG_OUTPUT: /k8s/kubeconfig.yaml
+      K3S_KUBECONFIG_MODE: "666"
+    volumes:
+      - ./k8s:/k8s
+    ports:
+      - "127.0.0.1:6443:6443"
+      - "127.0.0.1:3000:3000"
+      - "8080:30080"
+      - "127.0.0.1:8081:30081"
+
+  agent:
+    image: rancher/k3s:v1.37.2-k3s1
+    hostname: agent
+    privileged: true
+    tmpfs:
+      - /run
+      - /var/run
+    environment:
+      K3S_URL: https://server:6443
+      K3S_TOKEN: etna-token
+
+  gitea:
+    image: gitea/gitea:28.1.0
+    network_mode: "service:server"
+    environment:
+      GITEA__security__INSTALL_LOCK: "true"
+    volumes:
+      - gitea-data:/data
+
+volumes:
+  gitea-data:

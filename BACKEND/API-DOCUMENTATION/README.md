@@ -1,4 +1,4 @@
-# Cheat sheet for Documentation
+# Cheat sheet for API documentation
 
 ## OpenAPI
 
@@ -12,6 +12,13 @@ Said more simply: it's one file that says which routes an API has, what each
 one receives and what it answers. A human can read it, and a tool like
 [Swagger UI](https://swagger.io/tools/swagger-ui/) can turn it into a web page
 where you can try each route.
+
+Without it, the people who use your API (the front developer, another team)
+have to read your code, or ask you, or trust a wiki page that nobody updated.
+With the file next to the code there is one place to look at, and tools can
+read it too: the page where you try the routes, the generation of clients, the
+tests. The price: it's one more file to write, and by default nothing checks
+that it says the truth, so you have to keep it up to date.
 
 In this workshop we will create a small `Node.JS` API with 3 routes, describe
 it into an `openapi.yml` file starting from the official example, show it into

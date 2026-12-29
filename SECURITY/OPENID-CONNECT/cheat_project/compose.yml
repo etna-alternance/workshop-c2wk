@@ -6,6 +6,6 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: etna-admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: etna-password
     ports:
-      - "8180:8080"
+      - "127.0.0.1:8180:8080"
     volumes:
       - ./realm.json:/opt/keycloak/data/import/realm.json

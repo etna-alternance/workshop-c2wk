@@ -1,0 +1,15 @@
+services:
+  garage:
+    image: dxflrs/garage:v2.6.0
+    ports:
+      - "127.0.0.1:3900:3900"
+      - "127.0.0.1:3903:3903"
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN}
+    volumes:
+      - ./garage.toml:/etc/garage.toml
+      - data:/data
+
+volumes:
+  data:

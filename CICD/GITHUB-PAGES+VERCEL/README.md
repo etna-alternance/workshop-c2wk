@@ -9,7 +9,14 @@ offered by GitHub, it takes the HTML, CSS and JavaScript files of a repository
 and serves them as a website, without any server to manage.
 
 Static means the server only sends files as they are, there is no code that
-runs on it, no database, no API. A portfolio is the perfect case.
+runs on it, no database, no API. A portfolio fits.
+
+Why not rent a server ? To put a page online by ourselves we would need a
+machine that stays on, a web server installed on it, a domain name and a
+certificate, and then we have to keep all of this up to date for a page that
+changes twice a year. With GitHub Pages we `git push` and the page is online
+on `https`, for free. The price: only static files, a public repository (on the
+free plan), and the url is a subfolder of `github.io`.
 
 In this workshop we will create a portfolio of one page, an `index.html` and a
 `style.css`, and put it online at `https://<your-name>.github.io/portfolio/`.
@@ -120,6 +127,15 @@ git remote add origin git@github.com:<your-name>/portfolio.git
 git push -u origin main
 ```
 
+>[!NOTE]
+>The url starting with `git@` needs an SSH key on your GitHub account. If you
+>don't have one (`Permission denied (publickey)`), follow
+>[this page](https://docs.github.com/en/authentication/connecting-to-github-with-ssh).
+>
+>And if `git commit` answers `Author identity unknown`, tell git who you are
+>with `git config --global user.name "<your-name>"` and
+>`git config --global user.email "<your-email>"`, then commit again.
+
 >[!WARNING]
 >Everything that you push into this repository will be online, and the GitHub
 >documentation is clear about it:
@@ -176,7 +192,10 @@ the git repository, builds the site if there is something to build, and serves
 it all around the world.
 
 Same job as GitHub Pages for us, with one big difference: every branch gets its
-own url, so you can see a change online before it reaches the real site.
+own url, so you can see a change online before it reaches the real site. With
+GitHub Pages the only version online is the real one, so a typo or a broken
+layout is seen by the visitors first. The price: one more account to manage,
+and the site depends on a company that can change its free plan.
 
 In this workshop we will put the same portfolio on Vercel, at the root of a
 `vercel.app` domain, then add a project on a branch, look at it on its preview
@@ -191,7 +210,7 @@ GitHub into the `portfolio` repository.
 
 Let's look into the
 [getting started page](https://vercel.com/docs/getting-started-with-vercel) of
-Vercel, it fits in one sentence:
+Vercel, go down to the part about the dashboard, it fits in one sentence:
 
 > connect your GitHub, GitLab, or Bitbucket account, select a repo, and click
 > Deploy.
@@ -254,6 +273,12 @@ git push -u origin add-project
 On GitHub, open a pull request from `add-project` into `main`, after a few
 seconds Vercel writes a comment into it with the link of the preview. Open it,
 the new project is there.
+
+>[!NOTE]
+>The preview is only for you: somebody else who opens the link has to log in on
+>Vercel. To show it, you can create a
+>[shareable link](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/sharable-links),
+>only one for the whole account with the free plan.
 
 Now open your production url, the new project is not there: nothing changed
 for the people who visit your portfolio, and GitHub Pages didn't move either,

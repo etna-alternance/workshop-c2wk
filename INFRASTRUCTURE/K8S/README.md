@@ -7,10 +7,19 @@
 Kubernetes, also known as K8s, is an open-source container orchestration
 system for automating software deployment, scaling, and management.
 
-With Docker we launch containers ourselves, one by one. With Kubernetes we
-describe what we want into a file ("3 copies of my application, always") and
-it's the cluster that launches the containers, spreads them on its machines
-and relaunches them when they die.
+With Docker we launch containers ourselves, on one machine. It can relaunch a
+container that crashes (`restart: always`), tho it only knows its own machine:
+if this machine dies at night, everything on it is dead until somebody wakes up,
+and when it's full, you have to choose another one, connect to it and launch the
+containers by hand.
+
+With Kubernetes we put several machines together (a cluster) and we describe
+what we want into a file ("3 copies of my application, always"). It's the
+cluster that chooses the machines, spreads the copies on them, launches them
+again when they die, somewhere else if needed, and replaces them one by one when
+we change the version, without stopping the application. The price is a lot of
+concepts to learn and a cluster to run: for one machine and a few containers,
+Docker Compose is enough.
 
 In this workshop we will launch a [k3s](https://k3s.io) cluster into Docker
 with 2 nodes, a server and an agent, deploy a `Node.JS` micro-service on it in
@@ -119,16 +128,15 @@ services:
       K3S_TOKEN: etna-token
 ```
 
-- `image`, the `latest` tag of k3s is late (`v1.34.1` today), so we choose a
-  version.
-- `hostname`, the name that the node will have into the cluster.
-- `privileged` and `tmpfs`, a node launches containers itself, so it needs
-  more rights than a normal container.
-- `K3S_TOKEN`, the secret that an agent must know to join the cluster, and
-  `K3S_URL` tells the agent where the server is.
-- `./k8s:/k8s`, a folder shared with the server, we will put our Kubernetes
-  files into it.
-- `8080:30080`, we will come back to this port later.
+We pin the `image` version (the `latest` tag moves, and the workshop must
+work the same tomorrow). The `hostname` is the name that the node will have
+into the cluster. `privileged` and `tmpfs` are there because a node launches
+containers itself, so it needs more rights than a normal container.
+
+`K3S_TOKEN` is the secret that an agent must know to join the cluster, and
+`K3S_URL` tells the agent where the server is. `./k8s:/k8s` is a folder shared
+with the server, we will put our Kubernetes files into it. And `8080:30080`,
+we will come back to this port later.
 
 >[!WARNING]
 >A privileged container and a token written in clear, **ONLY IN LOCAL STATE**.
@@ -152,7 +160,8 @@ alias kubectl="docker compose exec -T server kubectl"
 >The alias only lives into your current terminal, and only works from the
 >folder of the `compose.yml`. Create it again if you open another terminal.
 
-You can check if the nodes are ready, it takes around `20` seconds:
+You can check if the nodes are ready, it takes around `20` seconds (before that
+you can have a `connection refused`, just try again):
 
 ```shell
 kubectl get nodes
@@ -174,6 +183,9 @@ npm init -y
 npm pkg set type=module
 npm i express
 ```
+
+`npm init -y` creates the `package.json`, `npm pkg set type=module` lets us use
+`import`, and `npm i express` installs the web framework.
 
 At the top of the project let's create a `server.js` file:
 
@@ -242,50 +254,15 @@ docker save hello:v1 | docker compose exec -T agent ctr images import -
 >the nodes pull it from there. We will not overexplain this part, the import
 >is a basic trick for a local cluster.
 
-#### Launch a pod by hand
-
-Kubernetes doesn't launch a container directly, it launches a pod: a small
-box with one container into it (sometimes more). Let's launch one with our
-image:
-
-```shell
-kubectl run hello --image=hello:v1
-```
-
-```shell
-kubectl get pods
-```
-
-```txt
-NAME    READY   STATUS    RESTARTS   AGE
-hello   1/1     Running   0          6s
-```
-
-Our micro-service is running into the cluster. Now let's remove it:
-
-```shell
-kubectl delete pod hello --wait=false
-```
-
-It's `Terminating` during around 30 seconds, then:
-
-```shell
-kubectl get pods
-```
-
-```txt
-No resources found in default namespace.
-```
-
-It's gone, and nobody relaunches it. A pod alone is like a container alone,
-if it dies it's finished.
-
 #### Define a deployment
 
-This is the job of a deployment: we tell how many copies of a pod we want,
-and Kubernetes makes sure that it's always true. `kubectl` can write the file
-for us with the `--dry-run=client -o yaml` options, it creates nothing and
-only prints the file:
+Kubernetes doesn't launch a container directly, it launches a pod: a small
+box with one container into it (sometimes more). But a pod alone is like a
+container alone, if it dies it's finished. This is the job of a deployment: we
+tell how many copies of a pod we want, and Kubernetes makes sure that it's
+always true. `kubectl` can write the file for us with the
+`--dry-run=client -o yaml` options, it creates nothing and only prints the
+file:
 
 ```shell
 kubectl create deployment hello --image=hello:v1 --replicas=3 --dry-run=client -o yaml > k8s/deployment.yml
@@ -363,10 +340,13 @@ hello-f545ddc6f-t66m5   1/1     Running   0          10s   10.42.1.6   agent    
 hello-f545ddc6f-vrgrh   1/1     Running   0          10s   10.42.0.9   server   <none>           <none>
 ```
 
+>[!NOTE]
+>We never created a pod ourselves, the deployment did it in the backstage.
+
 We have our 3 pods, and the `NODE` column shows that Kubernetes spread them on
 our 2 nodes by itself.
 
-Let's remove one like we did before (take one of your own names):
+Let's remove one (take one of your own names):
 
 ```shell
 kubectl delete pod hello-f545ddc6f-gsczx --wait=false
@@ -474,8 +454,11 @@ kubectl apply -f /k8s/deployment.yml
 kubectl get pods
 ```
 
-We never say "create 2 pods", we only change the number that we want and
-Kubernetes does the difference. Put a smaller number and it removes some.
+You should now see 5 `Running` pods (the one we deleted just before may still
+be listed as `Terminating`), and from here the file `k8s/deployment.yml` keeps
+`replicas: 5`. We never say "create 2 pods", we only change the number that we
+want and Kubernetes does the difference. Put a smaller number and it
+removes some.
 
 #### Crash the micro-service
 
@@ -502,7 +485,7 @@ curl -X POST http://localhost:8080/crash
 curl: (52) Empty reply from server
 ```
 
-The pod that received the request is dead, tho look at your two other
+The pod that received the request is dead, so look at your two other
 terminals. The loop is still answering with the other pods (you may lose one
 request, the time for Kubernetes to notice), and the dead one is back after a
 second with `1` into the `RESTARTS` column:
@@ -512,4 +495,17 @@ hello-f545ddc6f-h2fjp   0/1     Error     0            39s
 hello-f545ddc6f-h2fjp   1/1     Running   1 (1s ago)   39s
 ```
 
-And if your loop is still running, just crash it again and again !
+>[!NOTE]
+>If you crash it a lot of times, Kubernetes waits longer and longer before each
+>restart (the status is `CrashLoopBackOff`). When all the pods are waiting,
+>nothing answers anymore, you didn't break the cluster, they come back alone.
+
+And if your loop is still running, just crash it again !
+
+>[!NOTE]
+>When you are done, stop the containers to free their ports for the next
+>workshop (`-v` also deletes the data):
+>
+>```shell
+>docker compose down -v
+>```

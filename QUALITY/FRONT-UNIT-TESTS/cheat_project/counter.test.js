@@ -12,6 +12,7 @@ test('the counter starts at 0', () => {
 
     expect(button.textContent).toBe('count is 0')
 })
+
 test('a click adds 1', () => {
     const button = document.createElement('button')
 

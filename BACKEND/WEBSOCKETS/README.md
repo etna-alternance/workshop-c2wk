@@ -13,6 +13,17 @@ wait for a request anymore.
 It starts as a normal HTTP request that asks the server to switch to another
 protocol, and every browser has it built in with the `WebSocket` object.
 
+HTTP only works one way: the client asks, the server answers, and a server
+can't speak first. To know that a new message arrived, the simplest way for a
+page is to ask again and again "anything new ?" (what we call polling), a full
+HTTP request each time, mostly for nothing, with a message that arrives late.
+WebSocket keeps one connection open and the server pushes when it has
+something. The price: the server has to keep every connection open, and it's
+a bit harder to scale than plain requests. So it's worth it when both sides
+talk a lot (a chat, a game). If only the server talks (a notification, a
+progress bar), there is something simpler, the
+[Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events).
+
 In this workshop we will create a chat like WhatsApp: a server with `Node.JS`
 on the port `8090`, using Express for the page and the `ws` package for the
 WebSockets, with the messages, who is online and "Alice is typing...". The page
@@ -20,20 +31,18 @@ is given, we build the server.
 
 ### Workshop
 
-Initialize the Node.JS project creating the `package.json`, with the `type`
-field to be able to use `import` into our files:
+Let's start the project, with the `package.json` and the packages we need:
 
 ```shell
 npm init -y
 npm pkg set type=module
-```
-
-Then install [Express](https://expressjs.com/) to serve the page and
-[ws](https://github.com/websockets/ws) for the WebSockets:
-
-```shell
 npm i express@5.3.0 ws@8.23.1
 ```
+
+- `npm init -y` creates the `package.json`.
+- `npm pkg set type=module` lets us use `import` into our files.
+- [Express](https://expressjs.com/) serves the page and
+  [ws](https://github.com/websockets/ws) does the WebSockets.
 
 >[!NOTE]
 >You will often find [Socket.IO](https://socket.io/) too, it's a bigger
@@ -51,7 +60,7 @@ mkdir public
 cp <path to this workshop>/cheat_project/public/index.html public/
 ```
 
-You can open it to look, tho we only care about the few lines at the bottom of
+You can open it to look, but we only care about the few lines at the bottom of
 the `<script>` that talk to the server, here they are:
 
 ```js
@@ -222,60 +231,137 @@ node server.js
 server started on port 8090
 ```
 
-#### The handshake by hand
+>[!NOTE]
+>A WebSocket starts as a normal HTTP request that asks the server to switch
+>protocol, the browser does it for us when the page calls `new WebSocket(...)`
+>and `ws` answers it. The server replies with the status below, and from
+>there what goes through this connection is not HTTP anymore:
+>
+>```txt
+>HTTP/1.1 101 Switching Protocols
+>Upgrade: websocket
+>Connection: Upgrade
+>Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+>```
+>
+>The `Sec-WebSocket-Accept` is the proof that the server understood
+>WebSocket, computed from the random key that the client sends. The value
+>above is the one of the example key of the RFC, so yours will be different
+>at each connection, see more here:
+>https://www.rfc-editor.org/rfc/rfc6455#section-1.3
 
-Before opening the page, let's see what a WebSocket really is. As we said, it
-starts as a normal HTTP request, with a few headers to ask the server to
-switch, so we can do it by hand with `curl` from another terminal:
+#### Why not polling
+
+Let's measure what we said into the preamble. At the top of the project let's
+create a `compare.js` file, it starts its own little server on the port `8091`
+and runs the same job two times for 10 seconds: a message appears on the
+server after 3.3 seconds, and the client has to know it. First by asking
+every second (polling), then with a WebSocket. It counts the requests, the
+bytes that went through the connections and how late the message arrived:
+
+```js
+// compare.js
+import http from 'http'
+import WebSocket, { WebSocketServer } from 'ws'
+
+const port = 8091
+let last = null // the last message of the server
+let requests = 0
+let traffic = 0 // bytes through all the connections, in and out
+
+const server = http.createServer((req, res) => {
+    requests++
+    res.end(JSON.stringify(last))
+})
+server.on('upgrade', () => requests++)
+server.on('connection', (socket) => {
+    socket.on('close', () => (traffic += socket.bytesRead + socket.bytesWritten))
+})
+
+const wss = new WebSocketServer({ server })
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// The server has a new message after 3.3 seconds
+function publish() {
+    setTimeout(() => {
+        last = { text: 'hello', at: Date.now() }
+        wss.clients.forEach((client) => client.send(JSON.stringify(last)))
+    }, 3300)
+}
+
+function get(agent) {
+    return new Promise((resolve) => {
+        http.get({ port, agent }, (res) => {
+            let body = ''
+            res.on('data', (chunk) => (body += chunk))
+            res.on('end', () => resolve(JSON.parse(body)))
+        })
+    })
+}
+
+async function polling() {
+    const agent = new http.Agent({ keepAlive: true })
+    let delay = null
+    const timer = setInterval(async () => {
+        const message = await get(agent)
+        if (message && delay === null) delay = Date.now() - message.at
+    }, 1000)
+    publish()
+    await wait(10000)
+    clearInterval(timer)
+    agent.destroy()
+    return delay
+}
+
+async function websocket() {
+    let delay = null
+    const socket = new WebSocket(`ws://localhost:${port}`)
+    socket.on('message', (data) => {
+        delay = Date.now() - JSON.parse(data).at
+    })
+    publish()
+    await wait(10000)
+    socket.close()
+    return delay
+}
+
+async function run(name, test) {
+    last = null
+    requests = 0
+    traffic = 0
+    const delay = await test()
+    await wait(200) // let the connections close
+    console.log(`${name}: ${requests} requests, ${traffic} bytes, message received ${delay} ms late`)
+}
+
+server.listen(port)
+await run('polling every second', polling)
+await run('websocket', websocket)
+server.close()
+wss.close()
+```
+
+The interesting parts are `polling` that does a `GET` every second and keeps
+the first answer that is not empty, and `websocket` that opens one connection
+and waits for the server to send. Let's run it, it takes 20 seconds:
 
 ```shell
-curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" http://localhost:8090/
+node compare.js
 ```
 
 ```txt
-HTTP/1.1 101 Switching Protocols
-Upgrade: websocket
-Connection: Upgrade
-Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
-
+polling every second: 9 requests, 1902 bytes, message received 704 ms late
+websocket: 1 requests, 397 bytes, message received 1 ms late
 ```
 
-And `curl` doesn't give you the hand back, the connection stays open, this is
-the whole point. Let's decrypt what we sent and what we received:
-
-- `Connection: Upgrade` and `Upgrade: websocket`, we ask the server to stop
-  talking HTTP on this connection and to talk WebSocket instead.
-- `Sec-WebSocket-Version: 13`, the version of the protocol, the only one used
-  today.
-- `Sec-WebSocket-Key`, a random value in base64 chosen by the client, here the
-  one of the RFC example.
-- `101 Switching Protocols`, the server accepts, from now on what goes through
-  this connection is not HTTP anymore.
-- `Sec-WebSocket-Accept`, the proof that the server really understood
-  WebSocket: it's computed from our key.
-
->[!NOTE]
->The RFC gives the recipe: our key followed by a fixed
->`258EAFA5-E914-47DA-95CA-C5AB0DC85B11`, hashed with SHA-1, then in base64.
->You can check it:
->
->```shell
->node -e "console.log(require('crypto').createHash('sha1').update('dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64'))"
->```
->
->```txt
->s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
->```
->
-> See more here: https://www.rfc-editor.org/rfc/rfc6455#section-1.3
-
-The browser does exactly this when the page calls `new WebSocket(...)`, then
-both sides send small frames on this open connection. Without WebSocket, the
-page would have to ask `GET /messages` to the server every second (what we
-call polling): a full HTTP request with all its headers each time, mostly for
-nothing, and a message that arrives up to one second late.
-
-Stop the `curl` with `CTRL+C`.
+Your numbers will be a bit different, tho the lesson is the same: polling
+sends 9 requests (1 per second, only 1 of them teaches us something) and
+the message waits for the next turn, between 0 and 1 second, while
+the WebSocket is opened once and the message comes at the moment the server
+has it. With a chat of 1000 users polling every second, that's 1000 requests
+per second for nothing most of the time. Faster polling shortens the delay, but
+multiplies the requests.
 
 #### Send to everyone
 
@@ -355,7 +441,8 @@ wss.on('connection', (socket) => {
 >[!WARNING]
 >Keep the `.toString()`: `data` is a `Buffer`, and `ws` sends a `Buffer` as
 >binary, the page then receives a `Blob` and not a text, and fails on the
->`JSON.parse` (this error is the Firefox one):
+>`JSON.parse`. You can see it into the console of the browser (`F12`), here the
+>one of Firefox:
 >
 >```txt
 >SyntaxError: JSON.parse: unexpected character at line 1 column 2 of the JSON data
@@ -441,9 +528,38 @@ Now close the tab of Alice. Bob still sees `Alice` online, forever.
 The server never told anyone that Alice left, we only send the list on a
 `join`. The socket of Alice is closed, so `ws` already removed it from
 `wss.clients`, we just have to send the list again at this moment, with the
-`close` event of the socket:
+`close` event of the socket, here is the whole `server.js` with it:
 
 ```js
+// server.js
+import express from 'express'
+import WebSocket, { WebSocketServer } from 'ws'
+
+const app = express()
+const port = process.env.PORT || 8090
+
+app.use(express.static('public'))
+
+const server = app.listen(port, () => {
+    console.log('server started on port', port)
+})
+
+const wss = new WebSocketServer({ server })
+
+function broadcast(message) {
+    const data = JSON.stringify(message)
+
+    wss.clients.forEach((client) => {
+        if (client.readyState === WebSocket.OPEN)
+            client.send(data)
+    })
+}
+
+function sendOnline() {
+    const names = [...wss.clients].map((client) => client.name)
+    broadcast({ type: 'online', names })
+}
+
 wss.on('connection', (socket) => {
     socket.on('error', console.error)
 

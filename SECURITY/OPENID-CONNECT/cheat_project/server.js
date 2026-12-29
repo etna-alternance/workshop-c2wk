@@ -1,3 +1,4 @@
+// server.js
 import express from 'express'
 import session from 'express-session'
 import dotenv from 'dotenv'
@@ -55,6 +56,9 @@ app.get('/callback', async (req, res) => {
             idTokenExpected: true,
         })
         const claims = tokens.claims()
+
+        console.log(claims)
+        console.log('access_token', tokens.access_token)
 
         req.session.user = { name: claims.name, email: claims.email }
 

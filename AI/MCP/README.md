@@ -14,15 +14,29 @@ resources and prompts. The messages travel over `stdio` (the host launches the
 server and talks into its stdin/stdout) or over Streamable HTTP (the server is
 reachable at a URL).
 
+Why it exists: without it, to let an AI use your tool you write glue code for
+each AI application (one way to describe the functions for this one, another
+for that one), and again for each new tool, so `3` AI applications and `10`
+tools make `30` integrations. With MCP a tool is described once, as a server,
+and every host that speaks MCP can use it. The price is one more program to
+write and to run, and an AI that acts with the rights of the account that you
+give to the server: what it can do is only what you expose, so you expose with
+care. And if you have only one AI application and 2 functions, giving them
+directly to the model is enough.
+
 In this workshop we play the engineer who receives a todo list API written in
 `Flask` by a previous team, with no documentation at all. We will discover it,
 then write an MCP server with the official Python SDK that exposes it as `11`
-tools an AI agent can use, test it by hand and with the MCP Inspector, and at
+tools an AI agent can use, test it with the MCP Inspector, and at
 the end plug it into a real agent.
 
 ### Workshop
 
-The API is given into the `api` folder, here is what the previous team left us:
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+[Node.js](https://nodejs.org/) (for the `npx` of the Inspector) installed.
+The API is given: into an empty folder, copy the `api` folder that is into the
+`cheat_project` of this workshop (only this one, the rest is the solution). Here
+is what the previous team left us:
 
 ```tree
 .
@@ -69,7 +83,7 @@ comments and some assignees. The `static` route is added by Flask itself, we
 can forget it.
 
 Now we need to know how to send them, so let's open `app.py`. We will not
-overexplain Flask, it's not the subject, tho two parts are interesting for us,
+overexplain Flask, it's not the subject, but two parts are interesting for us,
 the first one is at the top of the file:
 
 ```python
@@ -79,27 +93,11 @@ db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
 The database lives into the memory, so keep in mind that every time you stop
 the API, the accounts and the tasks are gone.
 
-The second one is the function that protects the routes:
-
-```python
-def login_required(f):
-    @wraps(f)
-    def wrapper(*args, **kwargs):
-        header = request.headers.get("Authorization", "")
-        token = header.removeprefix("Bearer ")
-        rows = query("SELECT users.id, users.username FROM tokens JOIN users ON users.id = tokens.user_id "
-                     "WHERE tokens.token = ?", (token,))
-        if not rows:
-            return jsonify({"error": "unauthorized"}), 401
-        g.user = rows[0]
-        return f(*args, **kwargs)
-    return wrapper
-```
-
-So every route with `@login_required` above it wants an
-`Authorization: Bearer <token>` header, and the token is the one given by
-`/login`. The bodies are read with `request.json`, so we send JSON, and the
-errors always look like `{"error": "..."}`.
+The second one is the `login_required` function, so every route with
+`@login_required` above it wants an `Authorization: Bearer <token>` header,
+and the token is the one given by `/login`. The bodies are read with
+`request.json`, so we send JSON, and the errors always look like
+`{"error": "..."}`.
 
 Let's launch it:
 
@@ -117,24 +115,13 @@ Press CTRL+C to quit
 
 >[!WARNING]
 >On macOS the port `5000` is often already taken by the AirPlay receiver. Add
->`--port 5001` to the command, use `5001` into the `curl`, and give
->`TODO_API_URL=http://localhost:5001` to the MCP server later, like the
->account.
+>`--port 5001` to the command, use `5001` into the `curl`, and later add
+>`-e TODO_API_URL=http://localhost:5001` to the Inspector command (or a
+>`TODO_API_URL` line into the `env` of `.mcp.json`).
 
-Leave it running and from another terminal let's call it by hand like a
-client would. First 2 accounts, `jean` and `marc`:
-
-```shell
-curl -X POST http://localhost:5000/register -H "Content-Type: application/json" -d '{"username": "jean", "password": "password"}'
-curl -X POST http://localhost:5000/register -H "Content-Type: application/json" -d '{"username": "marc", "password": "password"}'
-```
-
-```txt
-{"id":1,"username":"jean"}
-{"id":2,"username":"marc"}
-```
-
-Then let's log in as `jean`:
+The database is into the memory, and the API creates 2 accounts at each launch,
+`jean` and `marc`, both with `password` as password. Leave it running and from
+another terminal let's call it by hand like a client would, first the login:
 
 ```shell
 curl -X POST http://localhost:5000/login -H "Content-Type: application/json" -d '{"username": "jean", "password": "password"}'
@@ -162,89 +149,61 @@ curl http://localhost:5000/tasks -H "Authorization: Bearer $TOKEN"
 []
 ```
 
-Now let's create a task, put a tag on it, write a comment and put `marc` in it:
+Now let's create a task, put a tag on it and put `marc` in it:
 
 ```shell
 curl -X POST http://localhost:5000/tasks -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"title": "Fix the login page"}'
 curl -X POST http://localhost:5000/tasks/1/tags -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name": "urgent"}'
-curl -X POST http://localhost:5000/tasks/1/comments -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"content": "on it"}'
 curl -X POST http://localhost:5000/tasks/1/assignees -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"username": "marc"}'
 ```
 
 ```txt
 {"assignees":[],"comments":[],"description":"","done":false,"id":1,"owner_id":1,"tags":[],"title":"Fix the login page"}
 {"assignees":[],"comments":[],"description":"","done":false,"id":1,"owner_id":1,"tags":["urgent"],"title":"Fix the login page"}
-{"assignees":[],"comments":[{"author":"jean","content":"on it","id":1}],"description":"","done":false,"id":1,"owner_id":1,"tags":["urgent"],"title":"Fix the login page"}
-{"assignees":["marc"],"comments":[{"author":"jean","content":"on it","id":1}],"description":"","done":false,"id":1,"owner_id":1,"tags":["urgent"],"title":"Fix the login page"}
+{"assignees":["marc"],"comments":[],"description":"","done":false,"id":1,"owner_id":1,"tags":["urgent"],"title":"Fix the login page"}
 ```
 
-Each route answers with the whole task, pretty handy. And if we try to assign
-someone who doesn't exist:
-
-```shell
-curl -X POST http://localhost:5000/tasks/1/assignees -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"username": "ghost"}'
-```
-
-```txt
-{"error":"user not found"}
-```
-
-With this in mind we know everything we need: which routes, which bodies, how
-the auth works and what an error looks like. Keep the API running for the rest
-of the workshop.
+Each route answers with the whole task, pretty handy. With this in mind we
+know everything we need: which routes, which bodies, how the auth works and
+what an error looks like. Keep the API running for the rest of the workshop.
 
 #### Initialize the MCP server
 
-Still into the second terminal, at the top of the project (next to `api`), let's create
-our Python project with [uv](https://docs.astral.sh/uv/):
+Still into the second terminal, at the top of the project (next to `api`),
+let's create our Python project with [uv](https://docs.astral.sh/uv/) and
+install everything we need, in one go:
 
 ```shell
 uv init --no-package todo-mcp
 cd todo-mcp
+uv add "mcp[cli]" httpx
+rm main.py
 ```
 
 ```tree
 todo-mcp
 ├── .python-version  # the Python version of the project
 ├── README.md
-├── main.py          # a "Hello from todo-mcp!"
-└── pyproject.toml   # the project and its dependencies
+├── pyproject.toml   # the project and its dependencies
+└── uv.lock          # the exact version of everything
 ```
 
-(you also get a `.git` and a `.gitignore` if you are not already into a git
-repository). The `--no-package` is because we are writing a program, not a
-library: without it uv creates a `src` folder to build a package, we don't need
-it.
+(you also get a `.venv` with the packages, and a `.git` and a `.gitignore` if
+you are not already into a git repository). Line by line:
 
-Now let's look into the [README of the Python SDK](https://github.com/modelcontextprotocol/python-sdk)
-and let's find how to install it, under "Installation" you can see:
-
->```bash
->uv add "mcp[cli]"      # or: pip install "mcp[cli]"
->```
->
->The `cli` extra adds the `mcp` command-line tool (`mcp dev`, `mcp run`, `mcp install`) on top of the SDK
->
->https://github.com/modelcontextprotocol/python-sdk#installation
-
-We also need something to call our API, so let's add
-[httpx](https://www.python-httpx.org/) with it:
-
-```shell
-uv add "mcp[cli]" httpx
-```
-
-The `pyproject.toml` now has our 2 dependencies, and a `uv.lock` appeared with
-the exact version of everything. We will put our server into a `server.py`, so
-you can remove `main.py`:
-
-```shell
-rm main.py
-```
+- `uv init --no-package todo-mcp` creates the project, the `--no-package` is
+  because we are writing a program, not a library: without it uv creates a
+  `src` folder to build a package, we don't need it.
+- `uv add "mcp[cli]" httpx` installs the
+  [Python SDK of MCP](https://github.com/modelcontextprotocol/python-sdk#installation)
+  (its `cli` extra adds the `mcp` command-line tool) and
+  [httpx](https://www.python-httpx.org/), to call our API.
+- `rm main.py` removes the "Hello" file made by `uv init`, we will put our
+  server into a `server.py`.
 
 #### A first tool
 
-Right below, the README gives us a whole server:
+Right below its installation part, the README of the SDK gives us a whole server:
 
 >```python
 >from mcp.server import MCPServer
@@ -261,160 +220,8 @@ Right below, the README gives us a whole server:
 >https://github.com/modelcontextprotocol/python-sdk#a-server-in-15-lines
 
 A tool is a plain Python function with `@mcp.tool()` above it. Let's write our
-first one, `register`, which doesn't need a token, into a `server.py`:
-
-```python
-# server.py
-import os
-
-import httpx
-from mcp.server import MCPServer
-
-API_URL = os.environ.get("TODO_API_URL", "http://localhost:5000")
-
-mcp = MCPServer("Todo")
-
-
-@mcp.tool()
-def register(username: str, password: str) -> dict:
-    """Create a new account."""
-    response = httpx.post(API_URL + "/register", json={"username": username, "password": password})
-    return response.json()
-
-
-if __name__ == "__main__":
-    mcp.run()
-```
-
-We've defined here a server named `Todo` with one tool. The SDK reads
-everything from the function: the name of the tool is the name of the function,
-the description is the docstring, and the arguments come from the type hints.
-`mcp.run()` without argument starts the server on `stdio`. Let's launch it:
-
-```shell
-uv run server.py
-```
-
-Nothing happens, and it doesn't give you the hand back. Don't panic, it's
-normal:
-
->Nothing prints, and it doesn't return. That silence is correct: a stdio server
->is waiting for a host to speak first on stdin
->
->https://py.sdk.modelcontextprotocol.io/get-started/real-host/#it-doesnt-show-up
-
-#### Talk to it by hand
-
-Our server is reading its stdin, and our keyboard is its stdin, so let's be the
-host ourselves. A message is one JSON per line, tho what do we have to send ?
-let's scrap the [spec](https://modelcontextprotocol.io/specification/2026-07-28/basic):
-
->Client requests carry the following `io.modelcontextprotocol/*` fields in
->`_meta`; fields marked as required **MUST** be included on every request.
->
->```json
->{
->  "jsonrpc": "2.0",
->  "id": 2,
->  "method": "tools/call",
->  "params": {
->    "name": "get_weather",
->    "arguments": {
->      "location": "New York"
->    },
->    "_meta": {
->      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
->      "io.modelcontextprotocol/clientInfo": {
->        "name": "ExampleClient",
->        "version": "1.0.0"
->      },
->      "io.modelcontextprotocol/clientCapabilities": {},
->      "traceparent": "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01"
->    }
->  }
->}
->```
->
->https://modelcontextprotocol.io/specification/2026-07-28/basic#_meta
-
-So every request says by itself which version of the protocol it speaks
-(`2026-07-28`, the current one) and what the client is able to do (here
-nothing, `{}`). The `clientInfo` and the `traceparent` are optional, we skip
-them. Paste this line into the terminal of the server and press enter:
-
-```json
-{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}}
-```
-
-```json
-{"jsonrpc":"2.0","id":1,"result":{"cacheScope":"private","capabilities":{"prompts":{"listChanged":true},"resources":{"listChanged":true,"subscribe":true},"tools":{"listChanged":true}},"resultType":"complete","supportedVersions":["2026-07-28"],"ttlMs":0,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"Todo","version":""}}}}
-```
-
-`server/discover` is the "who are you ?" of MCP: our server answers with its
-name, the versions it speaks and its capabilities (it has `tools`). The `id` is
-JSON-RPC, the answer has the same `id` as the request so the client knows which
-question it answers. Now let's ask for the tools:
-
-```json
-{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}}
-```
-
-```json
-{"jsonrpc":"2.0","id":2,"result":{"cacheScope":"private","resultType":"complete","tools":[{"description":"Create a new account.","inputSchema":{"type":"object","properties":{"username":{"title":"Username","type":"string"},"password":{"title":"Password","type":"string"}},"required":["username","password"],"title":"registerArguments"},"name":"register"}],"ttlMs":0,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"Todo","version":""}}}}
-```
-
-The interesting part is here: our docstring became the `description`, and our
-type hints became a JSON Schema into `inputSchema` (2 strings, both required).
-This is exactly what the AI receives, and the only thing it knows about our
-tool. Now let's call it:
-
-```json
-{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "register", "arguments": {"username": "paul", "password": "password"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}}
-```
-
-```json
-{"jsonrpc":"2.0","id":3,"result":{"content":[{"text":"{\n  \"id\": 3,\n  \"username\": \"paul\"\n}","type":"text"}],"isError":false,"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"Todo","version":""}}}}
-```
-
-`paul` is created into our API ! The answer of the tool is into `content`, as a
-text, because it's what a model reads. You also see a line like
-`INFO HTTP Request: POST http://localhost:5000/register "HTTP/1.1 201 CREATED"`
-going by, it's the log of `httpx` written on stderr: only stdout is the
-protocol.
-
-Send exactly the same `tools/call` line a second time:
-
-```json
-{"jsonrpc":"2.0","id":3,"result":{"content":[{"text":"{\n  \"error\": \"username already taken\"\n}","type":"text"}],"isError":false,"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"Todo","version":""}}}}
-```
-
-The API said no, tho look at `"isError":false`: for the client the tool worked,
-and `{"error": "username already taken"}` is just its answer. Keep this in
-mind, we will fix it right after.
-
-Stop the server with `CTRL+D`, it closes its stdin (`CTRL+C` doesn't stop it
-while it's waiting for a line).
-
->[!NOTE]
->Before the `2026-07-28` version, a connection started with a handshake: an
->`initialize` request, then a `notifications/initialized` notification, and
->only then the real requests. You will still see it into a lot of tutorials and
->clients (the Inspector below uses it), and the SDK answers both.
->
->See more here: https://py.sdk.modelcontextprotocol.io/protocol-versions/
-
-#### Errors for the model
-
-Let's look into the [SDK documentation about errors](https://py.sdk.modelcontextprotocol.io/servers/handling-errors/):
-
->Never `return` an error message from a tool. A returned string has
->`is_error=False`, so to the model (and to every client UI) it looks like the
->tool worked and that string was the answer. `raise`. The flag is the signal.
->
->https://py.sdk.modelcontextprotocol.io/servers/handling-errors/#an-error-the-model-can-fix
-
-So we raise a `ToolError` when the API answers with an error. All our tools
-will call the API the same way, so let's put it into one `call` function:
+first one, `register`, which doesn't need a token, into a `server.py`. All our
+tools will call the API the same way, so we put it into one `call` function:
 
 ```python
 # server.py
@@ -448,20 +255,22 @@ if __name__ == "__main__":
     mcp.run()
 ```
 
+We've defined here a server named `Todo` with one tool. The SDK reads
+everything from the function: the name of the tool is the name of the function,
+the description is the docstring, and the arguments come from the type hints.
+`mcp.run()` without argument starts the server on `stdio`.
+
 `call` sends the request with the token when there is one, and if the status
 is an error (`response.is_error`, so `4xx` or `5xx`) it raises a `ToolError`
 with the code and the message of the API. Some routes answer `204` with no
 body, that's why the last line returns `None` for them.
 
-Relaunch the server (`uv run server.py`) and paste the same `tools/call` line:
-
-```json
-{"jsonrpc":"2.0","id":3,"result":{"content":[{"text":"Error executing tool register: 409 username already taken","type":"text"}],"isError":true,"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"Todo","version":""}}}}
-```
-
-`"isError":true`, and the message tells the model what happened, so it can
-try another username instead of believing that it worked. Stop it with
-`CTRL+D`.
+>[!WARNING]
+>Don't `return` the error of the API as a text from a tool, the
+>[SDK documentation](https://py.sdk.modelcontextprotocol.io/servers/handling-errors/#an-error-the-model-can-fix)
+>says why: "A returned string has `is_error=False`, so to the model (and to
+>every client UI) it looks like the tool worked and that string was the
+>answer. `raise`." That's what our `ToolError` does.
 
 #### Log in from the environment
 
@@ -479,11 +288,11 @@ tool, and we keep the token into the server ? let's scrap the
 >
 >https://modelcontextprotocol.io/specification/2026-07-28/basic#auth
 
-Pretty clear: no state between 2 calls, and the credentials come from the
-environment. So the account is given in `TODO_USERNAME` and `TODO_PASSWORD`,
-and each tool logs in before calling the API. It's one more request each time,
-tho it's a local API, it takes a few milliseconds, and the model never sees a
-password or a token.
+Pretty clear: the server can't remember who logged in on the previous call, and
+the credentials come from the environment. So the account is given in
+`TODO_USERNAME` and `TODO_PASSWORD`, and each tool logs in before calling the
+API. It's one more request each time, tho it's a local API, it takes a few
+milliseconds, and the model never sees a password or a token.
 
 Let's add this function under `call`:
 
@@ -622,7 +431,8 @@ change only the `done` of a task.
 
 #### Test it with the Inspector
 
-Pasting JSON by hand once is enough, let's use the tool made for it, the
+Our server is not a program that we run and read, it waits for a host to talk
+to it, so let's use the tool made for it, the
 [MCP Inspector](https://github.com/modelcontextprotocol/inspector). Our server
 needs the account of `jean`, and the
 [Inspector documentation](https://github.com/modelcontextprotocol/inspector/blob/main/docs/mcp-server-configuration.md)
@@ -641,18 +451,38 @@ npx @modelcontextprotocol/inspector -e TODO_USERNAME=jean -e TODO_PASSWORD=passw
 >account to the server, even if you `export` it into your terminal, and every
 >tool that logs in answers `401 bad credentials`.
 
-It opens the page into your browser (otherwise open the link that it prints).
-Click on the switch of our server, it says `Connected`, and on the right the
-`Messages` show the `INITIALIZE` and `NOTIFICATIONS/INITIALIZED` of the old
-handshake, then the `TOOLS/LIST`.
+It opens the page into your browser (otherwise open the link that it prints, the
+whole link, with the `MCP_INSPECTOR_API_TOKEN=...` it ends with). Click on the
+switch of our server (the card is named `uv`), it says `Connected`, and on the
+right the `Messages` show a `NOTIFICATIONS/INITIALIZED` (the client and the
+server said hello, they agree on the version of the protocol), then a few
+listing requests such as `TOOLS/LIST`. Stop the Inspector with CTRL+C when you
+are done, and keep in mind that a second one can't start while the first still
+holds its ports.
 
->[!WARNING]
->The Inspector needs Node.js `22.23.4` or newer on the `22` line (or `24.22.1`,
->`26.12.1`). With an older one `npx` prints an `EBADENGINE` warning, it still
->worked here with `22.22.1`.
+>[!NOTE]
+>In the backstage, the Inspector launches `uv run server.py` itself and talks
+>into its stdin, one JSON-RPC message per line, and the server answers on its
+>stdout (the server also logs on stderr, only stdout is the protocol). The
+>Inspector still speaks the previous version of the protocol (`2025-11-25`), it
+>starts with an `initialize` request and a `notifications/initialized`, the
+>version `2026-07-28` removed those two. Then the request for the list of the
+>tools is this line:
+>
+>```json
+>{"method":"tools/list","jsonrpc":"2.0","id":2,"params":{"_meta":{"progressToken":2}}}
+>```
+>
+>That's why a server started alone prints nothing and doesn't return: it's
+>waiting for a host to speak first.
+>
+>See more here: https://py.sdk.modelcontextprotocol.io/get-started/real-host/#it-doesnt-show-up
 
 Go into the `Tools` tab at the top, our `11` tools are listed. Click on
-`list_users`, then `Execute Tool`, the `Results` show our accounts:
+`list_users`: our docstring is its description and our type hints are its
+schema, this is exactly what the AI receives. Then `Execute Tool`, the
+`Results` show our accounts (one block
+per account, then the same list again as `Structured Output`):
 
 ```json
 {
@@ -663,14 +493,10 @@ Go into the `Tools` tab at the top, our `11` tools are listed. Click on
   "id": 2,
   "username": "marc"
 }
-{
-  "id": 3,
-  "username": "paul"
-}
 ```
 
 Now click on `assign_user`, the Inspector built a form from our type hints
-with a `Task Id *` and a `Username *` field. Put `1` and `ghost`, then
+with a `task_id *` and a `username *` field. Put `1` and `ghost`, then
 `Execute Tool`:
 
 ```txt
@@ -678,9 +504,11 @@ Tool Error
 Error executing tool assign_user: 404 user not found
 ```
 
-It's exactly the `{"error":"user not found"}` that we had with `curl`, but this
-time for the model. You can play with every tool, the `History` keeps your
-runs, and the `Messages` on the right show each `TOOLS/CALL`.
+The API said `{"error":"user not found"}`, and this time it is an error for the
+model, with the status code in front. This is the benefit again: we
+wrote no interface, the Inspector is another host and it used our tools only
+from their description. You can play with every tool, the `Call History` keeps
+your runs, and the `Messages` on the right show each `TOOLS/CALL`.
 
 #### Plug it into an AI agent
 
@@ -689,85 +517,13 @@ runs, and the `Messages` on the right show each `TOOLS/CALL`.
 >Copilot...), everything before works without.
 
 A host launches our server itself, so the only thing it needs is the command
-that starts it. The SDK documentation explains why with absolute paths:
-
->The host launches your server from *its* working directory, not the one you
->registered from. `server.py` where `/absolute/path/to/server.py` is needed is
->the single most common failure.
->
->https://py.sdk.modelcontextprotocol.io/get-started/real-host/#it-doesnt-show-up
-
-Our server has its own dependencies (`httpx`), so we let uv run it from its
-folder with `--directory`. You can check the command before giving it to
-anyone (replace the path by yours, `pwd` into `todo-mcp` gives it):
-
-```shell
-uv --directory /absolute/path/to/todo-mcp run server.py
-```
-
-If it waits silently, it's good (`CTRL+D` to stop it). Then most hosts read
-the same JSON shape, from the [same page](https://py.sdk.modelcontextprotocol.io/get-started/real-host/):
-a `mcpServers` object, one entry per server with its `command` and its `args`.
-Claude Desktop reads it into `claude_desktop_config.json`, Cursor into
-`.cursor/mcp.json`, Claude Code into `.mcp.json`. With our server and our
-account it gives:
-
-```json
-{
-  "mcpServers": {
-    "todo": {
-      "command": "uv",
-      "args": ["--directory", "/absolute/path/to/todo-mcp", "run", "server.py"],
-      "env": {
-        "TODO_USERNAME": "jean",
-        "TODO_PASSWORD": "password"
-      }
-    }
-  }
-}
-```
-
-`env` is what the Inspector `-e` did: the environment given to our server, so
-here is our account. VS Code is the only one that differs, its
-`.vscode/mcp.json` uses `servers` instead of `mcpServers` and wants a type on
-each entry:
-
->```json
->{
->  "servers": {
->    "bookshop": {
->      "type": "stdio",
->      "command": "uv",
->      "args": ["run", "--with", "mcp[cli]", "mcp", "run", "/absolute/path/to/server.py"]
->    }
->  }
->}
->```
->
->https://py.sdk.modelcontextprotocol.io/get-started/real-host/#vs-code
-
-Those files hold a password, so **NEVER** commit one with a real account into
-it, `jean` / `password` is only for the workshop.
-
-For Claude Code there is also a command, from its
-[documentation](https://code.claude.com/docs/en/mcp):
-
->```bash
-># Basic syntax
->claude mcp add [options] <name> -- <command> [args...]
->```
->
->* `project`: shared with everyone in the project via the `.mcp.json` file
->
->https://code.claude.com/docs/en/mcp
-
-```shell
-claude mcp add --transport stdio --env TODO_USERNAME=jean --env TODO_PASSWORD=password --scope project todo -- uv --directory /absolute/path/to/todo-mcp run server.py
-```
-
-With `--scope project` the entry goes into the `.mcp.json` of the project,
-it's the same shape as above, so let's write it ourselves at the top of the
-project, next to `api` and `todo-mcp`:
+that starts it, and most of them read the same JSON shape, from the
+[SDK documentation](https://py.sdk.modelcontextprotocol.io/get-started/real-host/):
+a `mcpServers` object, one entry per server with its `command`, its `args` and
+the `env` that we gave to the Inspector with `-e`, here our account. Claude
+Desktop reads it into `claude_desktop_config.json`, Cursor into
+`.cursor/mcp.json`, Claude Code into `.mcp.json`. Let's write the one of
+Claude Code at the top of the project, next to `api` and `todo-mcp`:
 
 ```json
 {
@@ -784,6 +540,14 @@ project, next to `api` and `todo-mcp`:
 }
 ```
 
+This file holds a password, so **NEVER** commit one with a real account into
+it, `jean` / `password` is only for the workshop.
+
+>[!WARNING]
+>Most hosts launch the server from *their* working directory, so for them
+>use absolute paths (`pwd` into `todo-mcp` gives it), the SDK documentation
+>calls it "the single most common failure".
+
 Here a relative path works, because Claude Code starts the server from the
 folder where you launch it, so launch it from the top of the project. Claude
 Code names the tools `mcp__<server>__<tool>`, so ours are
@@ -791,11 +555,11 @@ Code names the tools `mcp__<server>__<tool>`, so ours are
 means all the tools of the server, we use it with `--allowedTools` so the
 agent doesn't ask before each call.
 
-On my side, with the prompt below, the agent called `register`,
-`create_task`, `add_tag`, `add_comment`, `assign_user` then `get_task`, and
-when I asked it to assign someone without an account, it called `list_users`
-first and answered that this person has no account, thanks to our
-descriptions.
+With the prompt below, the agent has what it needs: `register`, `create_task`,
+`add_tag`, `add_comment` and `assign_user` to do the work, then `get_task` to
+show the result. It picks the tools from our descriptions, so it may call them
+in another order, or call others like `list_users`. We did not record a run
+here, it needs an AI subscription.
 
 `--mcp-config .mcp.json --strict-mcp-config` loads only the servers of our
 file. Go back to the top of the project (`cd ..`), check that the API is still

@@ -1,0 +1,6 @@
+---
+- name: Install the dev tools
+  hosts: dev
+  become: true
+  roles:
+    - dev

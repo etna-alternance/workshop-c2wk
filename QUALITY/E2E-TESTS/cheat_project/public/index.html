@@ -1,0 +1,64 @@
+<!-- public/index.html -->
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Tasks</title>
+</head>
+<body>
+    <form id="login">
+        <input name="username" placeholder="username">
+        <input name="password" type="password" placeholder="password">
+        <button>Login</button>
+    </form>
+    <p id="error"></p>
+
+    <form id="add" hidden>
+        <input name="title" placeholder="new task">
+        <button>Add</button>
+    </form>
+    <ul id="tasks"></ul>
+
+    <script type="module">
+        let token
+
+        const call = (path, options = {}) => fetch(path, {
+            ...options,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        })
+
+        const refresh = async () => {
+            const tasks = await (await call('/tasks')).json()
+
+            document.getElementById('tasks').innerHTML = ''
+            for (const task of tasks) {
+                const li = document.createElement('li')
+                li.textContent = task.title
+                document.getElementById('tasks').append(li)
+            }
+        }
+
+        document.getElementById('login').onsubmit = async (event) => {
+            event.preventDefault()
+            const body = JSON.stringify(Object.fromEntries(new FormData(event.target)))
+            const response = await call('/login', { method: 'POST', body })
+
+            if (!response.ok)
+                return document.getElementById('error').textContent = 'Wrong username or password'
+
+            token = (await response.json()).token
+            document.getElementById('login').hidden = true
+            document.getElementById('add').hidden = false
+            await refresh()
+        }
+
+        document.getElementById('add').onsubmit = async (event) => {
+            event.preventDefault()
+            const body = JSON.stringify(Object.fromEntries(new FormData(event.target)))
+            await call('/tasks', { method: 'POST', body })
+            event.target.reset()
+            await refresh()
+        }
+    </script>
+</body>
+</html>

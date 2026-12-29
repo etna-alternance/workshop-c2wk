@@ -1,0 +1,31 @@
+#SPDX-License-Identifier: MIT-0
+---
+# tasks file for roles/dev
+- name: Install Git and Python
+  ansible.builtin.apt:
+    name:
+      - git
+      - python3
+      - python3-pip
+      - python3-venv
+      - python3-debian
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Configure Git
+  community.general.git_config:
+    scope: global
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+  loop:
+    - { name: user.name, value: "{{ git_name }}" }
+    - { name: user.email, value: "{{ git_email }}" }
+    - { name: init.defaultBranch, value: main }
+  become: false
+
+- name: Install Node.JS
+  ansible.builtin.import_tasks: node.yml
+
+- name: Install Docker
+  ansible.builtin.import_tasks: docker.yml

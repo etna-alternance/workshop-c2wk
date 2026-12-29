@@ -23,6 +23,10 @@ CREATE TABLE comments (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, author_
 CREATE TABLE assignees (task_id INTEGER NOT NULL, user_id INTEGER NOT NULL, UNIQUE (task_id, user_id));
 """)
 
+# the accounts of the workshop, created again at each launch
+for username in ("jean", "marc"):
+    db.execute("INSERT INTO users (username, password) VALUES (?, ?)", (username, generate_password_hash("password")))
+
 
 def query(sql, params=()):
     with lock:

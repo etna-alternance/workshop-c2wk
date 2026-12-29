@@ -11,7 +11,20 @@ database finds how to do it.
 
 [PostgreSQL](https://www.postgresql.org/) (or Postgres) is one of them, free
 and open source, where the data is stored into tables, with columns that have
-a type and rows that follow it.
+a type and rows that follow it. "Relational" because a table can point to
+another one: an order keeps the id of its user, instead of copying his name and
+his address, and a `JOIN` glues the two tables back together when we need both.
+
+Why not simply keep the data into files (a CSV, a JSON) that our code reads
+and writes ? It works until two programs write at the same time, until the file
+is too big to be read entirely for finding one line, or until somebody writes
+an age that is `thirty`: nothing checks the data, so every program has to do
+it by itself. A database does it once for all of them: the rules (types,
+mandatory columns, unique keys) are into the tables and they are applied
+whatever the code that talks to it, many clients can write at the same time,
+and it finds a row without reading everything. The price: a server to run, a
+structure to define before the first row (changing it later costs), and a
+language to learn. For the settings of a small script, a file is enough.
 
 In this workshop we will launch a PostgreSQL with Docker, connect ourselves
 with `psql` and with [DataGrip](https://www.jetbrains.com/datagrip/), and
@@ -32,13 +45,14 @@ services:
       POSTGRES_USER: etna-admin
       POSTGRES_PASSWORD: etna-password
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 ```
 
 - `POSTGRES_USER` and `POSTGRES_PASSWORD`, the admin account created at the
   first launch.
 - `5432`, the default port of PostgreSQL, we open it to connect DataGrip from
-  our machine.
+  our machine. With `127.0.0.1` only our machine can open it, not the whole
+  network.
 
 >[!WARNING]
 >A password written in clear into a file, **ONLY IN LOCAL STATE**.
@@ -84,7 +98,8 @@ SELECT current_database(), current_user;
 >`psql` also has its own commands, they start with a `\` and they are not SQL,
 >they only work into `psql`:
 >
-> - `\l`, list the databases.
+> - `\l`, list the databases (`q` to leave the list if it takes the whole
+>   screen).
 > - `\c workshop`, connect to the `workshop` database.
 > - `\dt`, list the tables.
 > - `\d users`, describe the `users` table.
@@ -102,8 +117,8 @@ to all of them, a query console with the completion, and the results into a
 table.
 
 >[!TIP]
->With your academic email you can have a free student license for all the
->JetBrains IDEs, DataGrip included, apply here:
+>DataGrip is free for a non-commercial use. And with your academic email you can
+>have a free student license for all the JetBrains IDEs, apply here:
 >https://www.jetbrains.com/academy/student-pack/
 
 Open DataGrip, and into the main menu go to `File` > `New` > `Data Source` and
@@ -143,19 +158,8 @@ shown into a table under the console.
 
 #### Create a database
 
-First, let's see which databases we have. If you come from MySQL you will try
-this:
-
-```sql
-SHOW DATABASES;
-```
-
-```txt
-ERROR:  unrecognized configuration parameter "databases"
-```
-
-`SHOW DATABASES` doesn't exist into PostgreSQL, tho everything is into tables,
-even the list of the databases, so we can ask it with a simple `SELECT`:
+First, let's see which databases we have, they are into a table of PostgreSQL
+that we can read with a simple `SELECT`:
 
 ```sql
 SELECT datname FROM pg_database;
@@ -182,20 +186,13 @@ CREATE DATABASE workshop;
 CREATE DATABASE
 ```
 
-Now we want to work into it, so the reflex is:
+>[!WARNING]
+>If you come from MySQL, `SHOW DATABASES` and `USE workshop` don't exist here
+>(`ERROR:  unrecognized configuration parameter "databases"` and
+>`ERROR:  syntax error at or near "USE"`). With PostgreSQL a connection is
+>bound to one database, so to change of database we change of connection.
 
-```sql
-USE workshop;
-```
-
-```txt
-ERROR:  syntax error at or near "USE"
-LINE 1: USE workshop;
-        ^
-```
-
-Same story, `USE` is MySQL. With PostgreSQL a connection is bound to one
-database, so to change of database we change of connection:
+Now we want to work into `workshop`, so let's change of connection:
 
 - into `psql`, with `\c workshop`,
 - into DataGrip, click on the `N of M` button next to the data source into
@@ -230,8 +227,7 @@ Let's decrypt it:
 - `name VARCHAR(255) NOT NULL`, a text of 255 chars maximum, mandatory.
 - `age INT`, a number, optional.
 
-Same as for the databases, `SHOW TABLES` doesn't exist, the list of the tables
-is into a table too:
+Same as for the databases, the list of the tables is into a table too:
 
 ```sql
 SELECT table_name FROM information_schema.tables WHERE table_schema = 'public';
@@ -251,24 +247,22 @@ SELECT table_name FROM information_schema.tables WHERE table_schema = 'public';
 
 #### Insert rows
 
-Let's insert our first users:
+Let's insert our first users, several rows with only one `INSERT`, separated
+by commas:
 
 ```sql
-INSERT INTO users (id, name, age) VALUES (1, 'jean', 25);
-INSERT INTO users (id, name, age) VALUES (2, 'marc', 23);
+INSERT INTO users (id, name, age) VALUES
+(1, 'jean', 25),
+(2, 'marc', 23),
+(3, 'augustin', 31);
 ```
 
 ```txt
-INSERT 0 1
-INSERT 0 1
+INSERT 0 3
 ```
 
 We give the list of the columns, then the values in the same order. The texts
 are between `'` and the numbers without.
-
->[!TIP]
->With several queries into the console, DataGrip asks you which one to execute
->when you press `Ctrl+Enter`. Select the lines first to execute only them.
 
 And let's read them:
 
@@ -277,19 +271,21 @@ SELECT * FROM users;
 ```
 
 ```txt
- id | name | age
-----+------+-----
-  1 | jean |  25
-  2 | marc |  23
-(2 rows)
+ id |   name   | age
+----+----------+-----
+  1 | jean     |  25
+  2 | marc     |  23
+  3 | augustin |  31
+(3 rows)
 ```
 
 The `*` means all the columns.
 
 #### Break the rules
 
-The table has rules, so let's try to break them. A user with an `id` that
-already exists:
+This is the first reason to use a database: the table has rules, and it applies
+them by itself. Let's try to break them. A user with an `id` that already
+exists:
 
 ```sql
 INSERT INTO users (id, name, age) VALUES (2, 'paul', 30);
@@ -324,7 +320,7 @@ LINE 1: ...ERT INTO users (id, name, age) VALUES (4, 'paul', 'thirty');
 ```
 
 The 3 are refused, the database protects its data by itself, whatever the
-code that talks to it.
+code that talks to it: with a JSON file, none of them would have been noticed.
 
 #### Read rows
 
@@ -336,10 +332,11 @@ SELECT name FROM users WHERE age > 24;
 ```
 
 ```txt
- name
-------
+   name
+----------
  jean
-(1 row)
+ augustin
+(2 rows)
 ```
 
 And all the users sorted by `age`:
@@ -349,16 +346,20 @@ SELECT * FROM users ORDER BY age;
 ```
 
 ```txt
- id | name | age
-----+------+-----
-  2 | marc |  23
-  1 | jean |  25
-(2 rows)
+ id |   name   | age
+----+----------+-----
+  2 | marc     |  23
+  1 | jean     |  25
+  3 | augustin |  31
+(3 rows)
 ```
 
 - `WHERE`, the condition that a row must respect to be in the result.
 - `ORDER BY`, the column used to sort, add `DESC` after it for the reverse
   order.
+
+That's the second reason: we say what we want, and the database finds how to
+get it, even with millions of rows.
 
 #### Update rows
 
@@ -377,15 +378,17 @@ SELECT * FROM users;
 ```
 
 ```txt
- id | name | age
-----+------+-----
-  2 | marc |  23
-  1 | jean |  26
-(2 rows)
+ id |   name   | age
+----+----------+-----
+  2 | marc     |  23
+  3 | augustin |  31
+  1 | jean     |  26
+(3 rows)
 ```
 
 `SET` gives the new value and `WHERE` chooses the rows, `UPDATE 1` tells us
-that one row was modified.
+that one row was modified. Without an `ORDER BY` the rows come into any order,
+here the updated row went at the end.
 
 #### Delete rows
 
@@ -404,42 +407,14 @@ SELECT * FROM users;
 ```
 
 ```txt
- id | name | age
-----+------+-----
-  2 | marc |  23
-(1 row)
-```
-
-`IN` takes a list, so `WHERE id IN (1, 2)` would remove both.
-
-#### Insert several rows
-
-We can insert several rows with only one `INSERT`, separated by commas:
-
-```sql
-INSERT INTO users (id, name, age) VALUES
-(1, 'jean', 25),
-(3, 'augustin', 31);
-```
-
-```txt
-INSERT 0 2
-```
-
-```sql
-SELECT * FROM users;
-```
-
-```txt
  id |   name   | age
 ----+----------+-----
   2 | marc     |  23
-  1 | jean     |  25
   3 | augustin |  31
-(3 rows)
+(2 rows)
 ```
 
-The `id` `1` is free again since we deleted `jean`, so we can use it.
+`IN` takes a list, so `WHERE id IN (1, 2)` would remove both.
 
 #### Forget the WHERE
 
@@ -450,7 +425,7 @@ UPDATE users SET age = 0;
 ```
 
 ```txt
-UPDATE 3
+UPDATE 2
 ```
 
 ```sql
@@ -461,9 +436,8 @@ SELECT * FROM users;
  id |   name   | age
 ----+----------+-----
   2 | marc     |   0
-  1 | jean     |   0
   3 | augustin |   0
-(3 rows)
+(2 rows)
 ```
 
 No condition means all the rows, and there is no `CTRL+Z`.
@@ -485,18 +459,9 @@ DROP TABLE IF EXISTS users;
 DROP TABLE
 ```
 
-Then the database, still from our console on `workshop`:
-
-```sql
-DROP DATABASE IF EXISTS workshop;
-```
-
-```txt
-ERROR:  cannot drop the currently open database
-```
-
-We can't remove the database where we are, so go back on the console of the
-`etna-admin` database (or `\c etna-admin` into `psql`), and launch it again:
+Then the database, from a console on `etna-admin` (or `\c etna-admin` into
+`psql`), because we can't remove the database where we are
+(`ERROR:  cannot drop the currently open database`):
 
 ```sql
 DROP DATABASE IF EXISTS workshop;
@@ -523,3 +488,11 @@ SELECT datname FROM pg_database;
 
 And if `workshop` is not here anymore, just start again from
 `CREATE DATABASE` !
+
+>[!NOTE]
+>When you are done, stop the containers to free their ports for the next
+>workshop (`-v` also deletes the data):
+>
+>```shell
+>docker compose down -v
+>```

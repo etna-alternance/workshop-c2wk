@@ -13,6 +13,16 @@ The format was created by [Anthropic](https://www.anthropic.com/) for Claude,
 then released as an open standard, so the same folder works today into Claude
 Code, Codex, Gemini CLI, Cursor, GitHub Copilot and a lot of other agents.
 
+Why it exists: an agent is good in general, tho it doesn't know your
+conventions or your tools. Without skills you paste the same instructions in
+each conversation, or you put everything into one big file that is always
+loaded, and the model pays (and gets lost) for text that has nothing to do with
+the task. A skill is loaded only when the task needs it. The price is that the
+agent decides alone when to use it, so the `description` must be good, and
+that a skill can come with scripts that run on your machine. And a rule that is
+needed all the time doesn't need a skill, its place is into the file that is
+always loaded.
+
 In this workshop we will dissect the `pdf` skill of Anthropic, write our own
 `commit-message` skill, then write a small Python script that does what an
 agent does at startup with all its skills. No AI is needed for this part.
@@ -25,24 +35,10 @@ Anthropic publishes its own skills into a public repository, let's clone it:
 git clone https://github.com/anthropics/skills anthropic-skills
 ```
 
-Let's understand the whole structure:
-
-```tree
-anthropic-skills
-├── README.md
-├── skills                # 19 skills, one folder for each
-│   ├── docx
-│   ├── pdf
-│   ├── pptx
-│   ├── skill-creator     # the skill that creates skills
-│   ├── xlsx
-│   └── ...
-├── spec                  # only a link to the specification on agentskills.io
-└── template              # an empty skill to start from
-```
-
-The interesting part is that `docx`, `pdf`, `pptx` and `xlsx` are not toys, as
-the `README.md` says:
+The `skills` folder has one folder per skill (`docx`, `pdf`, `pptx`,
+`skill-creator`, `xlsx`...), and a `template` folder is an empty skill to start
+from. The interesting part is that `docx`, `pdf`, `pptx` and `xlsx` are not
+toys, as the `README.md` says:
 
 > We've also included the document creation & editing skills that power
 > Claude's document capabilities under the hood
@@ -54,7 +50,7 @@ https://github.com/anthropics/skills#about-this-repository
 Let's open the `pdf` skill:
 
 ```tree
-skills/pdf
+anthropic-skills/skills/pdf
 ├── FORMS.md                    # how to fill a PDF form, step by step
 ├── LICENSE.txt
 ├── REFERENCE.md                # advanced usage, JavaScript libraries, troubleshooting
@@ -146,36 +142,11 @@ Then the rest is plain Markdown, the instructions that the agent follows, with
 no imposed format. Keep in mind the sentences pointing to `REFERENCE.md` and
 `FORMS.md`, the agent reads those files only if the task needs them.
 
-Let's look into the first lines of the `FORMS.md`:
-
-```shell
-head -4 anthropic-skills/skills/pdf/FORMS.md
-```
-
-```txt
-**CRITICAL: You MUST complete these steps in order. Do not skip ahead to writing code.**
-
-If you need to fill out a PDF form, first check to see if the PDF has fillable form fields. Run this script from this file's directory:
- `python scripts/check_fillable_fields.py <file.pdf>`, and depending on the result go to either the "Fillable fields" or "Non-fillable fields" and follow those instructions.
-```
-
-And here is the script, without its empty lines:
-
-```python
-# scripts/check_fillable_fields.py
-import sys
-from pypdf import PdfReader
-
-reader = PdfReader(sys.argv[1])
-if (reader.get_fields()):
-    print("This PDF has fillable form fields")
-else:
-    print("This PDF does not have fillable form fields; you will need to visually determine where to enter data")
-```
-
-The agent doesn't read this file, it runs it, and only the printed line comes
-back to it. A script is something the model would otherwise rewrite each time,
-so it's cheaper and more reliable to give it a ready one.
+The `pdf` skill also has a `scripts` folder, for example
+`scripts/check_fillable_fields.py`, a script of a few lines that tells if a PDF
+form can be filled. The agent doesn't read this file, it runs it, and only the
+printed line comes back to it. A script is something the model would otherwise
+rewrite each time, so it's cheaper and more reliable to give it a ready one.
 
 >[!WARNING]
 >A skill can come with scripts that the agent will run on your machine, with
@@ -211,31 +182,6 @@ level 3, when needed  FORMS.md, REFERENCE.md    906 lines
 An agent can have 50 skills installed and only pay for 50 descriptions, the
 rest stays on the disk until a task asks for it.
 
-#### Rules of the frontmatter
-
-Only `name` and `description` are required, let's scrap the specification to
-know what we can put into them:
-
-> The required `name` field:
->
-> * Must be 1-64 characters
-> * May only contain unicode lowercase alphanumeric characters (`a-z`, `0-9`)
-> and hyphens (`-`)
-> * Must not start or end with a hyphen (`-`)
-> * Must not contain consecutive hyphens (`--`)
-> * Must match the parent directory name
-
-> The required `description` field:
->
-> * Must be 1-1024 characters
-> * Should describe both what the skill does and when to use it
-> * Should include specific keywords that help agents identify relevant tasks
-
-https://agentskills.io/specification#frontmatter
-
-The other fields (`license`, `compatibility`, `metadata`, `allowed-tools`) are
-optional, we will not use them.
-
 #### Our own skill
 
 Now we will create a skill that writes our git commit messages with our own
@@ -257,40 +203,8 @@ description: Replace with description of the skill and when Claude should use it
 # Insert instructions below
 ```
 
-Pretty straight forward, let's put our name and a first description into
-`skills/commit-message/SKILL.md`:
-
-```markdown
----
-name: commit-message
-description: Write a git commit message as <type>: <what changed>, for the staged changes.
----
-
-# Insert instructions below
-```
-
-The `skill-creator` skill comes with a validator, `quick_validate.py`, into its
-`scripts` folder. It needs [PyYAML](https://pypi.org/project/PyYAML/), so we
-run it through [uv](https://docs.astral.sh/uv/):
-
-```shell
-uv run --with pyyaml python anthropic-skills/skills/skill-creator/scripts/quick_validate.py skills/commit-message
-```
-
-```txt
-Invalid YAML in frontmatter: mapping values are not allowed here
-  in "<unicode string>", line 2, column 50:
-     ... e a git commit message as <type>: <what changed>, for the staged ...
-                                         ^
-```
-
-Let's decrypt it: in YAML, a `:` followed by a space separates a key from its
-value, and the `^` points just after `<type>`, so YAML sees a second key into
-our description. Also, the validator refuses `<` and `>` into a description,
-so let's keep the format for the instructions and say in the description when
-to use the skill.
-
-Here is the whole `SKILL.md`:
+Pretty straight forward, we change the name, the description and the
+instructions, here is the whole `skills/commit-message/SKILL.md`:
 
 ```markdown
 ---
@@ -317,23 +231,33 @@ description: Write a git commit message for the staged changes, following the te
 - `docs: adding the install part of the readme.`
 ```
 
+>[!WARNING]
+>Don't write the format into the description (`<type>: <what changed>`), the
+>description is YAML and the validator below stops on it with
+>`Invalid YAML in frontmatter: mapping values are not allowed here` (a `:`
+>followed by a space is a new key), and it refuses `<` and `>` anyway. The
+>description says when to use the skill, the format goes into the instructions.
+
 We've defined here a skill with one level 1 (the description, with the words
 the user will type: "commit message", "commit", "staged") and one level 2 (the
-steps), our skill is small enough to not need a level 3. Run the validator
-again:
+steps), our skill is small enough to not need a level 3. The `skill-creator`
+skill comes with a validator, `quick_validate.py`, into its `scripts` folder.
+It needs [PyYAML](https://pypi.org/project/PyYAML/), so we run it through
+[uv](https://docs.astral.sh/uv/):
 
 ```shell
 uv run --with pyyaml python anthropic-skills/skills/skill-creator/scripts/quick_validate.py skills/commit-message
 ```
 
+>[!NOTE]
+>`uv` is a Python runner, install it from the
+>[uv documentation](https://docs.astral.sh/uv/). It fetches PyYAML on the fly.
+>Without it, `pip install pyyaml` then `python` instead of `uv run --with
+>pyyaml python` does the same.
+
 ```txt
 Skill is valid!
 ```
-
->[!NOTE]
->If you don't have `uv`, create a virtual env with `python3 -m venv .venv`,
->install the package with `.venv/bin/pip install pyyaml`, and use
->`.venv/bin/python` instead of `uv run --with pyyaml python`.
 
 >[!WARNING]
 >The validator doesn't check that the `name` is the same as the folder name,
@@ -341,16 +265,12 @@ Skill is valid!
 
 >[!NOTE]
 >This folder is all you need: you can put it into `.claude/skills/` for Claude
->Code (we will do it later), upload it as a ZIP on [claude.ai](https://claude.ai)
->into `Customize > Skills` (the doc says it works even with the Free plan), use
->it through the Claude API, or give it to any agent of the
+>Code (we will do it later), or give it to any agent of the
 >[client showcase](https://agentskills.io/clients).
->
->See more here: https://support.claude.com/en/articles/12512180-using-skills-in-claude
 
 #### What the agent sees at startup
 
-We know the theory of level 1, let's do it by hand. At the top of the project
+We know the theory of level 1, let's measure it. At the top of the project
 let's create a `list_skills.py` file that does what an agent does when it
 starts: find every `SKILL.md` and keep only the name and the description:
 
@@ -405,9 +325,11 @@ du -sh anthropic-skills/skills
 14M	anthropic-skills/skills
 ```
 
-10 KB always loaded, 300 KB of `SKILL.md` loaded one at a time when a task
-needs it, and 14 MB of references, scripts and assets that are read or run
-only on demand (your numbers may be higher, their repository is growing).
+This is the benefit of the skills: 10 KB always loaded, 300 KB of `SKILL.md`
+loaded one at a time when a task needs it, and 14 MB of references, scripts and
+assets that are read or run only on demand (your numbers may be higher, their
+repository is growing). With one big file that is always loaded, the 300 KB
+would be into every conversation.
 
 ---
 ## Agents
@@ -428,17 +350,24 @@ https://code.claude.com/docs/en/how-claude-code-works#the-agentic-loop
 A subagent is an agent started by another agent, for a side task, with its own
 context, its own instructions and its own tools.
 
+Why: a review, a search into 40 files or a long log fill the context of the
+main agent with things it will not reference again, and the more is into the
+context, the more it costs and the more the model gets lost. A subagent does
+this work on its side and gives back only a summary. The price is more tokens
+in total, and the main agent only sees the summary, not the details.
+
 In this workshop we will see how the loop works and where the skills plug into
-it, then we will write a `code-reviewer` subagent, and if you have a Claude
-account that can run Claude Code, we will run our skill and our subagent for
-real.
+it, write a `code-reviewer` subagent, then launch our skill and our subagent
+into a small agent in Python, with a fake model so nobody needs an account. And
+if you have a Claude account that can run Claude Code, we will run them with a
+real one.
 
 ### Workshop
 
 #### The agent loop
 
-This is not a real program, tho it's the whole idea of an agent in a few lines
-of Python:
+This is not a real program (we will write it just after), tho it's the whole
+idea of an agent in a few lines of Python:
 
 ```python
 # not a real program, just the idea
@@ -491,35 +420,12 @@ Code:
 https://code.claude.com/docs/en/sub-agents
 
 Into our loop, a subagent is just one more tool, named `Agent` in Claude Code,
-and running this tool means starting another loop:
-
-```python
-# still not a real program
-def run_tool(tool, input):
-    if tool == "Agent":
-        sub_messages = [agent_system_prompt, input]  # a new and empty context
-        # ... the same while loop, with the tools of the subagent only ...
-        return last_text_of_the_subagent             # only this comes back to the main agent
-```
+and running this tool means starting another loop with a new and empty
+context, and only its last text comes back to the main agent.
 
 Keep in mind the difference: a skill adds instructions into the current
 context, a subagent opens a new context and gives back only a summary. The
 files it read, the commands it ran, all of this stays into its own context.
-
-Anthropic uses this into its own `skill-creator`, there is an `agents` folder
-next to the `SKILL.md`:
-
-```shell
-ls anthropic-skills/skills/skill-creator/agents
-```
-
-```txt
-analyzer.md  comparator.md  grader.md
-```
-
-Those are the instructions that the `skill-creator` gives to a subagent when it
-tests a skill (for example `grader.md` evaluates the outputs of a test run),
-so the main conversation only gets the grades back and not the whole test.
 
 #### Define a subagent
 
@@ -544,7 +450,7 @@ specific, actionable feedback on quality, security, and best practices.
 
 https://code.claude.com/docs/en/sub-agents#write-subagent-files
 
-Same as a skill, a frontmatter and a body, tho this time the body is not added
+Same as a skill, a frontmatter and a body. This time the body is not added
 to the main context, it's the `agent_system_prompt` of the new loop. Let's bend
 it to our need, create an `agents/code-reviewer.md` file at the top of the
 project:
@@ -552,7 +458,7 @@ project:
 ```markdown
 ---
 name: code-reviewer
-description: Reviews code for the classic student mistakes before a commit. Use it when the user asks for a review of a file or of the staged changes.
+description: Reviews code for the classic student mistakes before a commit. Use it when the user asks for a review of a file.
 tools: Read, Grep, Glob
 model: haiku
 ---
@@ -587,35 +493,14 @@ what comes back into the main context, 5 lines and not the whole file.
 >
 >See more here: https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields
 
-#### Use them into Claude Code
+#### Launch the loop
 
->[!NOTE]
->This part is optional, [Claude Code](https://code.claude.com/docs/en/overview)
->needs a paid Claude subscription or an Anthropic Console account (API key).
->The rest of the workshop works without it.
+Let's launch all of this without any account. A real model is a program that
+reads the `messages` and answers with the next action, so we can put a fake one
+in its place, a few `if`, and keep everything else for real: our skill, our
+subagent, the tools and the loop.
 
-Claude Code looks for the project skills into `.claude/skills/` and for the
-project subagents into `.claude/agents/`, so let's create a test project and
-copy ours into it:
-
-```shell
-mkdir -p ~/agents-test/.claude
-cp -r skills agents ~/agents-test/.claude/
-cd ~/agents-test
-git init
-```
-
-```tree
-~/agents-test
-└── .claude
-    ├── agents
-    │   └── code-reviewer.md    # .claude/agents/<name>.md
-    └── skills
-        └── commit-message
-            └── SKILL.md        # .claude/skills/<name>/SKILL.md
-```
-
-Now we need something to commit and to review, let's create a `server.js` with
+First we need something to commit and to review, let's create a `server.js` with
 two mistakes into it, a password in the code and a `console.log` that prints
 it:
 
@@ -644,7 +529,195 @@ app.listen(port, () => {
 And let's stage it:
 
 ```shell
+git init
 git add server.js
+```
+
+Then the agent, into an `agent.py` file at the top of the project:
+
+```python
+# agent.py
+# The loop of an agent with a fake model: the tools, the skills and the
+# subagent are real, only the decisions are written by hand.
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+
+def load(path):
+    """Split a skill or an agent file into its frontmatter and its body."""
+    _, frontmatter, body = Path(path).read_text().split("---", 2)
+    return yaml.safe_load(frontmatter), body.strip()
+
+
+def words(text):
+    """The words of a text, without the small ones (a, the, for...)."""
+    return set(re.findall(r"\w{4,}", text.lower()))
+
+
+def main_model(messages):
+    """The fake main model: read the messages, answer with the next action."""
+    system_prompt, prompt, results = messages[0], messages[1], messages[3::2]
+    if not results:
+        for line in system_prompt.splitlines():
+            tool, name, description = line.split(" ", 2)
+            if len(words(prompt) & words(description)) >= 2:
+                return tool, name
+        return "Answer", "nothing in my list for this, I do it my way."
+    if messages[2].startswith("Agent"):
+        return "Answer", results[0]
+    if len(results) == 1:
+        return "Bash", re.search(r"Run `(.+?)`", results[0])[1]
+    files = re.findall(r"^\+\+\+ b/(.+)$", results[1], re.M)
+    return "Answer", f"add: adding {', '.join(files)}."
+
+
+def reviewer_model(messages):
+    """The fake model of the subagent: read the file, then list the problems."""
+    file, results = messages[1].split()[-1], messages[3::2]
+    if not results:
+        return "Read", file
+    problems = []
+    for number, line in enumerate(results[0].splitlines(), 1):
+        if re.search(r"password = '", line):
+            problems.append(f"{file}:{number}: password written in the code")
+        if "console.log" in line:
+            problems.append(f"{file}:{number}: console.log left")
+    return "Answer", "\n".join(problems[:5]) or "nothing to report"
+
+
+def run_tool(tool, value, prompt):
+    """Run for real what the model asked."""
+    if tool == "Skill":
+        return load(f"skills/{value}/SKILL.md")[1]
+    if tool == "Bash":
+        return subprocess.run(value, shell=True, capture_output=True, text=True).stdout
+    if tool == "Read":
+        return Path(value).read_text()
+    if tool == "Agent":
+        body = load(f"agents/{value}.md")[1]
+        return loop(value, reviewer_model, body, prompt)
+
+
+def loop(name, model, system_prompt, prompt):
+    """The agent loop, the same for the main agent and for the subagent."""
+    messages = [system_prompt, prompt]
+    while True:
+        tool, value = model(messages)
+        if tool == "Answer":
+            print(f"[{name}] finished with {len(''.join(messages))} characters of context")
+            return value
+        print(f"[{name}] {tool}: {value}")
+        messages += [f"{tool} {value}", run_tool(tool, value, prompt)]
+
+
+lines = []
+for path in sorted(Path("skills").glob("*/SKILL.md")):
+    meta = load(path)[0]
+    lines.append(f"Skill {meta['name']} {meta['description']}")
+for path in sorted(Path("agents").glob("*.md")):
+    meta = load(path)[0]
+    lines.append(f"Agent {meta['name']} {meta['description']}")
+
+print(loop("main", main_model, "\n".join(lines), sys.argv[1]))
+```
+
+It's a long file but keep your calm, the only important function is `loop`, it's
+the one that we saw above:
+
+- `loop`, asks the model what to do, runs the tool, puts the result into
+  `messages`, and starts again until the model says `Answer`.
+- `run_tool`, the 4 tools. Look at the last one: `Agent` calls `loop` again,
+  with the body of `code-reviewer.md` as system prompt and new `messages`.
+- `main_model` and `reviewer_model`, our fake models. The main one takes the
+  first skill or agent that has 2 words in common with your prompt, a real model
+  understands the sentence, but both only have the descriptions to choose.
+- the end of the file does the same thing as `list_skills.py`, and gives the
+  list as system prompt.
+
+Let's ask for a commit message:
+
+```shell
+uv run --with pyyaml python agent.py "write a commit message for my staged changes"
+```
+
+```txt
+[main] Skill: commit-message
+[main] Bash: git diff --staged
+[main] finished with 1543 characters of context
+add: adding server.js.
+```
+
+Here are our 3 levels: the description was enough to choose `commit-message`,
+then the `SKILL.md` was loaded, and its first step told the agent to run
+`git diff --staged`. Now a review, this one is for the subagent:
+
+```shell
+uv run --with pyyaml python agent.py "review the file server.js"
+```
+
+```txt
+[main] Agent: code-reviewer
+[code-reviewer] Read: server.js
+[code-reviewer] finished with 777 characters of context
+[main] finished with 515 characters of context
+server.js:7: password written in the code
+server.js:10: console.log left
+server.js:18: console.log left
+```
+
+The interesting part is the two contexts: the file was read by `code-reviewer`
+into its own `messages`, and `main` only received the 3 lines of the report. Our
+file is tiny, imagine the same thing with 40 files. And the line `18` is the
+`server started on port`, there is no problem with it: our `if` can't know that,
+a real model can, that's why we use one.
+
+Let's break something now, replace the description of
+`skills/commit-message/SKILL.md` by `Helps with git.` and ask for the commit
+message again:
+
+```txt
+[main] finished with 213 characters of context
+nothing in my list for this, I do it my way.
+```
+
+The skill is still here with all its instructions, tho nobody opens it. A real
+model is more clever than our 2 words, but it's the same problem: a vague
+description is a skill that is never used. Put the good one back before the
+next part.
+
+#### Use them into Claude Code
+
+>[!NOTE]
+>This part is optional, [Claude Code](https://code.claude.com/docs/en/overview)
+>needs a paid Claude subscription or an Anthropic Console account (API key).
+>Everything before works without it.
+
+Claude Code looks for the project skills into `.claude/skills/` and for the
+project subagents into `.claude/agents/`, so let's create a test project and
+copy ours into it:
+
+```shell
+mkdir -p ~/agents-test/.claude
+cp -r skills agents ~/agents-test/.claude/
+cp server.js ~/agents-test/
+cd ~/agents-test
+git init
+git add server.js
+```
+
+```tree
+~/agents-test
+├── .claude
+│   ├── agents
+│   │   └── code-reviewer.md    # .claude/agents/<name>.md
+│   └── skills
+│       └── commit-message
+│           └── SKILL.md        # .claude/skills/<name>/SKILL.md
+└── server.js                   # the file to commit and to review
 ```
 
 We will use `claude -p` (print mode, it answers and exits) with
@@ -656,7 +729,8 @@ commit message:
 claude -p "write a commit message for my staged changes" --output-format stream-json --verbose > commit.jsonl
 ```
 
-The final answer is into the `result` line:
+The final answer is into the `result` line, let's read it with
+[jq](https://jqlang.org/), a small tool that reads JSON:
 
 ```shell
 jq -r 'select(.type=="result") | .result' commit.jsonl
@@ -704,7 +778,8 @@ claude-opus-5-5 Bash
 
 The main agent called the `Agent` tool with our `code-reviewer`, the subagent
 ran on `haiku` with only `Read` (its own tools) and gave back its report with
-`SubagentHandback` (this name may change between versions), then the main
+`SubagentHandback` (you may not have this line, it depends on the mode of
+Claude Code), then the main
 agent, which only got the report, ran `Bash` to check it before answering. You
 can read the final answer with the same `jq -r 'select(.type=="result") |
 .result'` as before.

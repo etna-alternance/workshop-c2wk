@@ -12,12 +12,22 @@ takes the project, installs it and launches the tests (the CI), and if
 everything is fine it builds what must be delivered (the CD). Nobody has to
 think about it, and "it works on my machine" is not an answer anymore.
 
+Why do we need it ? Without it the tests are launched when somebody remembers
+to, on their own laptop, with their own version of Node.JS, and a broken
+commit is found by the colleague who pulls it, or by the users. With it, the
+same clean machine does the same steps on every push, and the result is
+visible by the whole team next to the commit. The price: one more file to
+maintain, a push to see the result (the machine is not yours, so a mistake
+into the file costs a full round trip), and a machine that is lent by someone
+else, with a quota of minutes.
+
 [GitHub Actions](https://docs.github.com/en/actions) is the tool of GitHub for
 this, everything is described into a file that lives into the repository.
 
 In this workshop we will create a small `Node.JS` API with one test, launch
-this test on every push, break it to see what happens, and then build its
-Docker image and send it to the registry of GitHub.
+this test on every push, break it to see what happens, then host our own registry
+and our own runner on a VM, to build the Docker image of the API, store it and
+launch it.
 
 ### Workshop
 
@@ -35,7 +45,6 @@ npm i express
 We need something to test, so let's create a `sum.js` file with one function:
 
 ```js
-// sum.js
 export const sum = (a, b) => {
     return a + b
 }
@@ -45,7 +54,6 @@ And a `sum.test.js` file next to it, Node.JS has its own test runner so we
 have nothing to install:
 
 ```js
-// sum.test.js
 import test from 'node:test'
 import assert from 'node:assert'
 
@@ -59,7 +67,6 @@ test('sum of 1 and 2 is 3', () => {
 Then a `server.js` file that uses our function into a route:
 
 ```js
-// server.js
 import express from 'express'
 
 import { sum } from './sum.js'
@@ -91,11 +98,18 @@ npm test
 ```
 
 ```txt
+> cicd@1.0.0 test
+> node --test
+
 ✔ sum of 1 and 2 is 3 (1.695289ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
 ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 49.13
 ```
 
 `node --test` launches every file ending with `.test.js`, here our only one,
@@ -103,8 +117,8 @@ and it passes.
 
 #### Push it on GitHub
 
-Create an empty repository on GitHub (without README), then push the project
-into it, replace the url by yours:
+Create an empty private repository on GitHub (without README), then push the
+project into it, replace the url by yours:
 
 ```shell
 echo "node_modules" > .gitignore
@@ -114,6 +128,15 @@ git commit -m "add: sum api"
 git remote add origin git@github.com:<your-name>/<your-repo>.git
 git push -u origin main
 ```
+
+>[!NOTE]
+>The url starting with `git@` needs an SSH key on your GitHub account. If you
+>don't have one (`Permission denied (publickey)`), follow
+>[this page](https://docs.github.com/en/authentication/connecting-to-github-with-ssh).
+>
+>And if `git commit` answers `Author identity unknown`, tell git who you are
+>with `git config --global user.name "<your-name>"` and
+>`git config --global user.email "<your-email>"`, then commit again.
 
 The code is on GitHub, tho nothing happens yet, GitHub has no idea of what to
 do with it.
@@ -229,7 +252,6 @@ A pipeline that is always green proves nothing, so let's break our function,
 replace the `+` by a `-` into the `sum.js`:
 
 ```js
-// sum.js
 export const sum = (a, b) => {
     return a - b
 }
@@ -244,7 +266,8 @@ git push
 ```
 
 Go back into the `Actions` tab, this time it's red. Click on the workflow and
-then on the `test` job to read what happened:
+then on the `test` job to read what happened (the log below is shortened, the
+real one also has a stack trace):
 
 ```txt
 ✖ sum of 1 and 2 is 3 (1.603175ms)
@@ -255,7 +278,7 @@ then on the `test` job to read what happened:
 
 ✖ failing tests:
 
-test at sum.test.js:7:1
+test at sum.test.js:6:1
 ✖ sum of 1 and 2 is 3 (1.603175ms)
   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
 
@@ -263,8 +286,9 @@ test at sum.test.js:7:1
 ```
 
 Everything is into the log: which test, which line, and what it received.
-This is the whole point of the CI, the bug is caught on the push and everybody
-can see it, instead of discovering it in production.
+This is the whole point of the CI: we never launched the tests ourselves, and
+the bug is still caught on the push, where everybody can see it, instead of
+being discovered in production.
 
 Put the `+` back, push again and wait for the green.
 
@@ -288,7 +312,122 @@ EXPOSE 8080
 CMD ["node", "server.js"]
 ```
 
-Then we add a second job into our workflow, here is the whole
+#### Our own registry
+
+An image that stays into the pipeline is useless, it must be stored somewhere
+from where any machine can take it: it's the job of a registry. Docker Hub is
+one, GitHub and GitLab have theirs, tho your network can block them, or you don't
+want to send your code outside. A registry is only a small server, and it exists
+as an image, so let's host our own.
+
+For this we need a machine that stays on, with Docker on it: your VM. It can be a
+VM of your school, or the ones of the [VAGRANT](../../INFRASTRUCTURE/VAGRANT/README.md)
+workshop with Docker installed by the
+[ANSIBLE](../../INFRASTRUCTURE/ANSIBLE/README.md) one.
+
+>[!NOTE]
+>No VM ? Your own Linux with Docker does the same job, launch the commands "on the
+>VM" on your machine.
+
+Let's look into the
+[documentation of the registry](https://distribution.github.io/distribution/about/deploying/):
+
+>```shell
+>docker run -d -p 5000:5000 --restart=always --name registry registry:3
+>```
+>
+>https://distribution.github.io/distribution/about/deploying/#run-a-local-registry
+
+Connect yourself to your VM with `ssh`, and let's write the same thing into a
+`compose.yml`, in a folder named `vm`:
+
+```yaml
+# vm/compose.yml
+services:
+  registry:
+    image: registry:3
+    restart: always
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - registry-data:/var/lib/registry
+
+volumes:
+  registry-data:
+```
+
+- `registry-data`, a named volume, so the images survive if we remove the
+  container.
+- `127.0.0.1:5000`, only the VM itself can open it. Our registry has no password
+  and no HTTPS, so **NEVER** open it to the network like this. And we don't need
+  to: the machine that builds and the machine that launches are the same one.
+
+```shell
+docker compose up -d
+```
+
+The registry has no page to look at, it's an API, so let's ask it what it has:
+
+```shell
+curl http://localhost:5000/v2/_catalog
+```
+
+```txt
+{"repositories":[]}
+```
+
+Nothing, for now.
+
+#### Our own runner
+
+Who will put an image into this registry ? The machines that launch the jobs are
+called the runners, and until now we used the ones that GitHub lends us
+(`ubuntu-latest`). They can't reach our VM. So let's do the opposite and make our
+VM a runner.
+
+The interesting part is that nobody has to reach the VM from outside: it's the
+runner that calls GitHub and waits for a job, the VM only needs to go out on
+internet.
+
+>[!WARNING]
+>Whoever can push into the repository can now launch commands on your VM. Be sure
+>that your repository is private, on a public one anybody could send a pull request
+>with whatever he wants into the workflow. GitHub says it too:
+>
+>> We recommend that you only use self-hosted runners with private repositories.
+>
+>https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners
+
+Into your repository open `Settings` > `Actions` > `Runners`, click on `New
+self-hosted runner` and choose `Linux`. GitHub gives you all the commands with your
+token already into them, launch them on the VM, with your normal user (not with
+`sudo`, the runner refuses it). They look like this:
+
+```shell
+mkdir actions-runner && cd actions-runner
+curl -o actions-runner-linux-x64.tar.gz -L https://github.com/actions/runner/releases/download/v<version>/actions-runner-linux-x64-<version>.tar.gz
+tar xzf ./actions-runner-linux-x64.tar.gz
+./config.sh --url https://github.com/<your-name>/<your-repo> --token <your token>
+```
+
+`config.sh` asks a few questions, `Enter` for all of them is fine. Your user must be
+able to use Docker without `sudo`, check it with `docker ps` (if not, the `Install
+Docker` part of the ANSIBLE workshop explains how). Then launch it:
+
+```shell
+./run.sh
+```
+
+It waits with a `Listening for Jobs`, leave it open. The runner is now into the
+list of `Settings` > `Actions` > `Runners`.
+
+>[!TIP]
+>To keep it alive when you close the terminal, stop it and install it as a service,
+>with `sudo ./svc.sh install` then `sudo ./svc.sh start`.
+
+#### Send the image
+
+From there let's add a second job into our workflow, here is the whole
 `.github/workflows/ci.yml`:
 
 ```yaml
@@ -314,17 +453,12 @@ jobs:
 
     needs: test
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-      packages: write
+    runs-on: self-hosted
 
     steps:
     - uses: actions/checkout@v7
-    - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-    - run: docker build -t ghcr.io/${GITHUB_REPOSITORY,,} .
-    - run: docker push ghcr.io/${GITHUB_REPOSITORY,,}
+    - run: docker build -t localhost:5000/sum-api .
+    - run: docker push localhost:5000/sum-api
 ```
 
 Let's decrypt this new job:
@@ -333,36 +467,10 @@ Let's decrypt this new job:
   never becomes an image.
 - `if: github.ref == 'refs/heads/main'`, only on the `main` branch, the other
   branches are tested but not delivered.
-- `permissions`, what the job is allowed to do on GitHub, here read the code
-  and write packages (the images are packages).
-
-And the steps are the 3 Docker commands that you already know, a login, a
-build and a push, on `ghcr.io` which is the registry of GitHub.
-
-```yaml
-    - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-```
-
-`secrets.GITHUB_TOKEN` is a password that GitHub creates for each job and
-removes at the end, and `github.actor` is the user who pushed. We never wrote
-any password into the file, and it will never be shown into the logs.
-
->[!WARNING]
->This step is super important, a workflow is a file that everybody can read,
->**NEVER** write a password or a token into it. They go into the secrets of
->the repository and we read them with `${{ secrets.NAME }}`.
-
-```yaml
-    - run: docker build -t ghcr.io/${GITHUB_REPOSITORY,,} .
-```
-
-`GITHUB_REPOSITORY` contains `<your-name>/<your-repo>`, and the `,,` is a
-special trick from bash to put it in lowercase. Without it, if there is an
-uppercase into your name, Docker refuses to build:
-
-```txt
-ERROR: failed to build: invalid tag "ghcr.io/My-Name/My-Repo": repository name must be lowercase
-```
+- `runs-on: self-hosted`, this job is for our VM and not for a machine of GitHub.
+- `localhost:5000/sum-api`, the name of the image: what is before the first `/` is
+  the address of the registry. It's `localhost` because the job runs on the VM, and
+  the registry is on the same VM.
 
 Now push it:
 
@@ -372,5 +480,73 @@ git commit -m "add: docker job"
 git push
 ```
 
-Into the `Actions` tab you will see the two jobs one after the other, and when
-both are green your image is into the `Packages` of your GitHub profile.
+#### Launch it from the VM
+
+Into the `Actions` tab you will see the two jobs one after the other, and the
+terminal of the runner says `Running job: docker`. When both are green: Go back on the VM and ask the registry again:
+
+```shell
+curl http://localhost:5000/v2/_catalog
+```
+
+```txt
+{"repositories":["sum-api"]}
+```
+
+Our image is here, built and stored without us. So let's launch it, `docker run`
+takes it from our registry like it does with Docker Hub:
+
+```shell
+docker run -d --name sum-api -p 8080:8080 localhost:5000/sum-api
+curl "http://localhost:8080/sum?a=1&b=2"
+```
+
+```txt
+{"result":3}
+```
+
+>[!TIP]
+>After a new push, take the new version with `docker pull localhost:5000/sum-api`,
+>remove the old container with `docker rm -f sum-api` and launch it again.
+
+>[!NOTE]
+>This part is optional
+>
+>You can also do it without any VM, with the machines and the registry of GitHub
+>(`ghcr.io`). The job becomes:
+>
+>```yaml
+>  docker:
+>
+>    needs: test
+>    if: github.ref == 'refs/heads/main'
+>    runs-on: ubuntu-latest
+>
+>    permissions:
+>      contents: read
+>      packages: write
+>
+>    steps:
+>    - uses: actions/checkout@v7
+>    - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+>    - run: docker build -t ghcr.io/${GITHUB_REPOSITORY,,} .
+>    - run: docker push ghcr.io/${GITHUB_REPOSITORY,,}
+>```
+>
+>`secrets.GITHUB_TOKEN` is a password that GitHub creates for each job and removes at
+>the end, and the `,,` is a special trick from bash to put the name in lowercase,
+>Docker refuses the uppercase. The image is then into the `Packages` of your profile.
+
+>[!WARNING]
+>A workflow is a file that everybody can read, **NEVER** write a password or a token
+>into it. They go into the secrets of the repository and we read them with
+>`${{ secrets.NAME }}`.
+
+When you are done, stop everything on the VM (`-v` also deletes the images of our
+registry), stop the runner with `CTRL+C`, and remove it from `Settings` > `Actions` >
+`Runners`:
+
+```shell
+docker rm -f sum-api
+docker compose down -v
+```

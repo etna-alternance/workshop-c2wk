@@ -1,4 +1,4 @@
-# Cheat sheet for Security
+# Cheat sheet for Web security
 
 ## Web security
 
@@ -12,7 +12,15 @@ Said more simply: everything that the client sends to your server can be
 written by someone who wants to break it. The [OWASP](https://owasp.org/) (an
 open community about application security) keeps a list of the most common
 mistakes, the [OWASP Top 10](https://owasp.org/www-project-top-ten/), and
-almost every one of them is a server that trusted the client too much.
+many of them are a server that trusted the client too much.
+
+Why bother, when the API works ? Because it works for the one who sends the
+good values and also for the one who sends the bad ones, and nothing in the
+code tells them apart: the attacker doesn't need to break anything, he only
+needs the server to do what it was told to do. Fixing it later costs a lot
+more than writing it right, a leaked database can't be taken back. The price
+of each defense is small (a `?` in a query, a slower login, a limit of tries),
+and the real one is that you have to think about it before somebody else does.
 
 In this workshop we will create a small login API with `Node.JS` and `SQLite`,
 then hack it 3 times, with a SQL injection, by stealing the passwords and by
@@ -29,10 +37,15 @@ npm pkg set type=module
 npm i express sqlite3
 ```
 
+>[!NOTE]
+>`npm` will tell you about a vulnerability and a deprecated package, they come
+>from the installation of `sqlite3`, you can ignore it for this workshop.
+
 #### Define the API
 
-Let's create a `db.js` file with a database into the memory and a table for
-our users:
+Let's create a `db.js` file with a database into the memory, a table for our
+users, and two accounts with the same password. Everything is erased when the
+server stops, so the accounts are created again at each launch:
 
 ```js
 // db.js
@@ -42,6 +55,7 @@ export const db = new sqlite3.Database(':memory:')
 
 db.serialize(() => {
     db.run("CREATE TABLE IF NOT EXISTS users (name VARCHAR(255), password VARCHAR(255))")
+    db.run("INSERT INTO users (name, password) VALUES ('marc', 'etna-password'), ('jean', 'etna-password')")
 })
 ```
 
@@ -108,14 +122,7 @@ need it soon.
 node server.js
 ```
 
-Into another terminal, let's create two accounts with the same password:
-
-```shell
-curl -X POST http://localhost:8080/register -H 'Content-Type: application/json' -d '{"name": "marc", "password": "etna-password"}'
-curl -X POST http://localhost:8080/register -H 'Content-Type: application/json' -d '{"name": "jean", "password": "etna-password"}'
-```
-
-And log in, once with the good password:
+Into another terminal, let's log in as `marc`, once with the good password:
 
 ```shell
 curl -X POST http://localhost:8080/login -H 'Content-Type: application/json' -d '{"name": "marc", "password": "etna-password"}'
@@ -136,10 +143,6 @@ Unauthorized
 ```
 
 It works, `marc` is logged in with the good password and not without it.
-
->[!NOTE]
->The database is into the memory, so each time you restart the server the
->users are gone, create the accounts again after each restart.
 
 #### Inject SQL
 
@@ -162,7 +165,7 @@ curl -X POST http://localhost:8080/login -H 'Content-Type: application/json' -d 
 ```
 
 We are logged in as `marc` with a wrong password, and we even received the
-real one. Look at what the server printed:
+real one. Look at the last line the server printed:
 
 ```txt
 SELECT * FROM users WHERE name = 'marc' --' AND password = 'no idea'
@@ -238,7 +241,7 @@ app.listen(port, () => {
 })
 ```
 
-Restart the server, create the 2 accounts again, and launch the same attack:
+Restart the server and launch the same attack:
 
 ```shell
 curl -X POST http://localhost:8080/login -H 'Content-Type: application/json' -d @hack.json
@@ -280,106 +283,25 @@ Let's scrap the doc of the OWASP again:
 
 A hash is a function that turns a text into another text, and that can't be
 reversed: from the hash you can't find the password. To check a password, we
-hash what the user sends and we compare the two hashes.
-
-Let's do it by hand first with the `sha256` of Node.JS, we add a `hash`
-function at the top of the `server.js` and we use it into both queries:
-
-```js
-// server.js
-import crypto from 'crypto'
-import express from 'express'
-
-import { db } from './db.js'
-
-const hash = (password) => {
-    return crypto.createHash('sha256').update(password).digest('hex')
-}
-
-const app = express()
-const port = process.env.PORT || 8080
-
-app.use(express.json())
-
-app.post('/register', (req, res) => {
-    const name = req.body?.name || ""
-    const password = req.body?.password || ""
-
-    db.run(`INSERT INTO users (name, password) VALUES (?, ?)`, [name, hash(password)], (err) => {
-        if (err) {
-            return res.sendStatus(500)
-        }
-
-        return res.sendStatus(201)
-    })
-})
-
-app.post('/login', (req, res) => {
-    const name = req.body?.name || ""
-    const password = req.body?.password || ""
-
-    db.get(`SELECT * FROM users WHERE name = ? AND password = ?`, [name, hash(password)], (err, user) => {
-        if (err) {
-            return res.sendStatus(500)
-        }
-        if (!user) {
-            return res.sendStatus(401)
-        }
-
-        return res.status(200).json(user)
-    })
-})
-
-app.listen(port, () => {
-    console.log('server started on port', port)
-})
-```
-
-Restart the server, create the 2 accounts again, and log in with `marc`:
+hash what the user sends and we compare it with the hash we saved. And the
+OWASP says "slow", and "slow" is the point: an attacker who has our database
+tries millions of common passwords against it, hash after hash. A classic
+hash like `sha256` is made to be fast, here is the time to compute a million of
+them on a simple loop:
 
 ```shell
-curl -X POST http://localhost:8080/login -H 'Content-Type: application/json' -d '{"name": "marc", "password": "etna-password"}'
+node -e "const crypto = require('crypto'); const start = Date.now(); for (let i = 0; i < 1000000; i++) crypto.createHash('sha256').update('etna-password' + i).digest('hex'); console.log(Date.now() - start, 'ms for 1 000 000 sha256')"
 ```
 
 ```txt
-{"name":"marc","password":"63d83c9b9225606a62be08df973a6da78d0d19516ac4e767630726a570d14d70"}
+487 ms for 1 000 000 sha256
 ```
 
-Then with `jean`:
-
-```shell
-curl -X POST http://localhost:8080/login -H 'Content-Type: application/json' -d '{"name": "jean", "password": "etna-password"}'
-```
-
-```txt
-{"name":"jean","password":"63d83c9b9225606a62be08df973a6da78d0d19516ac4e767630726a570d14d70"}
-```
-
-The password is not readable anymore, tho the OWASP said "slow", and here are
-the two problems of our hash:
-
-- `marc` and `jean` have exactly the same hash, so we know that they have the
-  same password. Find one and you have both.
-- `sha256` is made to be fast, a graphic card computes billions of them each
-  second. An attacker takes a list of common passwords, hashes them all, and
-  looks for the same hashes into our database.
-
-You can check it yourself, everyone gets the same hash for the same text:
-
-```shell
-echo -n etna-password | sha256sum
-```
-
-```txt
-63d83c9b9225606a62be08df973a6da78d0d19516ac4e767630726a570d14d70  -
-```
-
-#### Use bcrypt
-
-This is exactly what [bcrypt](https://www.npmjs.com/package/bcrypt) fixes:
-it adds a random value to each password before hashing it (the "salt"), so two
-identical passwords never give the same hash, and it's slow on purpose. Let's
-install it:
+Another problem: `sha256` always gives the same hash for the same password, so
+two users with the same password have the same hash, and one cracked password
+opens both accounts. This is what [bcrypt](https://www.npmjs.com/package/bcrypt)
+fixes: it adds a random value to each password before hashing it (the
+"salt"), and it's slow on purpose. Let's install it:
 
 ```shell
 npm i bcrypt
@@ -403,8 +325,26 @@ Into its page you can find the two functions that we need, with promises:
 
 As the salt is random, we can't hash the password again and look for the same
 hash into the database. So now we look for the user by its name only, and we
-give the password and the stored hash to `bcrypt.compare`. Here is the whole
-`server.js`:
+give the password and the stored hash to `bcrypt.compare`. First our two
+accounts, their password must be hashed too, into the `db.js`:
+
+```js
+// db.js
+import bcrypt from 'bcrypt'
+import sqlite3 from 'sqlite3'
+
+export const db = new sqlite3.Database(':memory:')
+
+db.serialize(() => {
+    db.run("CREATE TABLE IF NOT EXISTS users (name VARCHAR(255), password VARCHAR(255))")
+
+    for (const name of ['marc', 'jean']) {
+        db.run('INSERT INTO users (name, password) VALUES (?, ?)', [name, bcrypt.hashSync('etna-password', 10)])
+    }
+})
+```
+
+Then the whole `server.js`:
 
 ```js
 // server.js
@@ -460,21 +400,33 @@ app.listen(port, () => {
 })
 ```
 
-Restart the server, create the 2 accounts again, and log in with both, same
-commands as before, here is what `marc` and then `jean` receive:
+Restart the server and log in as `marc`, then as `jean`, here is what they
+receive:
 
 ```txt
-{"name":"marc","password":"$2b$10$ZNCvBqhLGePMriP8O0x7f.XxHd2nzup/PPQm9ynRBZ/ybmaf9ELu6"}
+{"name":"marc","password":"$2b$10$5YpzS80Vjn2Q5/wyIEJsouPragvE55CX/yWHlXmJAPc18RoiFPZ2a"}
 ```
 
 ```txt
-{"name":"jean","password":"$2b$10$/ouTZba4GZ1H6b85KbC93.UL5qbyShvM0A0OnJpwqAwBrRMWD108u"}
+{"name":"jean","password":"$2b$10$7CqNvYd.tuaBHE5ra.B1vuMdvatLVaPpq4orrVgkXRcFrDslCXj3C"}
 ```
 
 Same password, two different hashes, and yours will be different from mine.
 The hash contains everything that `bcrypt.compare` needs, `$2b` is the
 algorithm, `$10` the cost that we gave to `bcrypt.hash` (2^10 rounds, the more
 you put the slower it is) and then the salt and the hash glued together.
+And the cost is visible, the same measure as before, for one single bcrypt:
+
+```shell
+node -e "const bcrypt = require('bcrypt'); const start = Date.now(); bcrypt.hash('etna-password', 10).then(() => console.log(Date.now() - start, 'ms for 1 bcrypt'))"
+```
+
+```txt
+37 ms for 1 bcrypt
+```
+
+A user doesn't feel 37 ms, tho for the attacker it's about 75 000 times fewer
+tries each second.
 
 Now, the API has no reason to send a hash to the client, so let's send back
 only the name, replace the last `return` of the `/login` route:
@@ -490,9 +442,8 @@ only the name, replace the last `return` of the `/login` route:
 #### Try every password
 
 Our passwords are safe into the database, tho nothing stops someone from
-trying them one by one on our `/login` route. Restart the server, create the
-account of `marc` again, and let's be the attacker with a small list of
-common passwords:
+trying them one by one on our `/login` route. Restart the server, and let's be
+the attacker with a small list of common passwords:
 
 ```shell
 for password in 123456 password azerty etna etna-admin etna-password; do
@@ -619,11 +570,19 @@ counts the requests of each IP, and after the 5th it answers itself with
 >example, the `store` option of the doc.
 
 So now, after 5 wrong passwords, even the good one must be refused for 15
-minutes. Restart the server, create the account of `marc` again, and just
-launch the attack again !
+minutes. Restart the server, and just launch the attack again !
 
 ```shell
 for password in 123456 password azerty etna etna-admin etna-password; do
     curl -s -o /dev/null -w "$password %{http_code}\n" -X POST http://localhost:8080/login -H 'Content-Type: application/json' -d "{\"name\": \"marc\", \"password\": \"$password\"}"
 done
+```
+
+```txt
+123456 401
+password 401
+azerty 401
+etna 401
+etna-admin 401
+etna-password 429
 ```

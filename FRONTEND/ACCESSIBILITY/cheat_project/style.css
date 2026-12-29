@@ -1,0 +1,37 @@
+body {
+    font-family: sans-serif;
+    max-width: 24rem;
+    margin: 2rem auto;
+    background: #ffffff;
+    color: #333333;
+}
+
+.hint {
+    color: #595959;
+}
+
+label {
+    display: block;
+    margin-bottom: 0.25rem;
+}
+
+input {
+    display: block;
+    width: 100%;
+    margin-bottom: 1rem;
+    padding: 0.5rem;
+    border: 1px solid #767676;
+}
+
+button {
+    padding: 0.5rem 1rem;
+    border: none;
+    background: #1a4fa3;
+    color: #ffffff;
+    font-size: 1rem;
+    cursor: pointer;
+}
+
+a {
+    color: #1a4fa3;
+}

@@ -4,11 +4,22 @@
 
 ### Preamble
 
-Redis (Remote Dictionary Server) is an in-memory key-value database, used as a
-distributed cache and message broker, with optional durability.
+Redis (Remote Dictionary Server) is an in-memory key-value database: you put a
+value under a name (the key), and you ask it back with the same name.
 
 Because it holds all the data into the memory, the reads and the writes are
 really fast, that's why we mostly put it in front of something slow.
+
+Why do we need it ? A database reads from the disk, runs a query, and does it
+again for each user even when the answer is the same for everybody (a list of
+products, a homepage...). With a cache, the first call asks the database and
+keeps the answer into Redis, the next ones just read it.
+
+And why not simply a variable into our code ? Because it's lost at each restart,
+and if we launch several copies of the API to handle more users, each copy has
+its own one. Redis is one cache, shared by all of them. The price is one more
+service to run, and a cache that can give an old answer if we forget to empty it,
+we will see it too. If your query is already fast, you don't need it.
 
 In this workshop we will launch a Redis with Docker, play with the keys by
 hand, then put it in front of a slow `Node.JS` API to cache its answer during
@@ -33,12 +44,13 @@ services:
   redis:
     image: redis:8-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 ```
 
 We've defined here a `redis` service, using the version `8` of the image, and
-we open the `6379` port which is the default one of Redis. Now you can launch
-your Redis !
+we open the `6379` port which is the default one of Redis. There is no password,
+so `127.0.0.1` is important: only our machine can open it, not the whole
+network. Now you can launch your Redis !
 
 ```shell
 docker compose up -d
@@ -46,14 +58,9 @@ docker compose up -d
 
 >[!NOTE]
 >In 2024 Redis left its open source license, and the community forked it into
->[Valkey](https://valkey.io/), run by the Linux Foundation under the BSD
->license. Redis came back to open source with the version `8` (under the
->AGPLv3), tho if you want a Redis that stays fully open source and run by its
->community, Valkey is the better choice: same commands, same port, same
->clients. Replace the image by `valkey/valkey:9-alpine` and the rest of the
->workshop works as it is, even `redis-cli` is into the image.
->
->See more here: https://github.com/valkey-io/valkey
+>[Valkey](https://valkey.io/). Since the version `8` Redis has an open source
+>license again (AGPLv3), tho Valkey is still there. If you want it, replace the
+>image by `valkey/valkey:9-alpine`: same commands, same port, same clients.
 
 #### Play with the keys
 
@@ -88,7 +95,7 @@ OK
 - `GET name`, read the value of the key, you have `(nil)` if the key doesn't
   exist.
 - `INCR counter`, add 1 to a number.
-- `KEYS *`, list all the keys.
+- `KEYS *`, list all the keys (in no special order, yours can be different).
 - `DEL name`, remove the key.
 
 >[!NOTE]
@@ -111,8 +118,10 @@ OK
 (nil)
 ```
 
-The `TTL` command (Time To Live) tells how many seconds are left, and when it's
-finished the key is gone, we have nothing to clean ourselves. Keep this in
+The `TTL` command (Time To Live) tells how many seconds are left (here we typed
+it 4 seconds after the `SET`, and we waited until the 10 seconds were over
+before the `GET`), and when it's finished the key is gone, we have nothing to
+clean ourselves. Keep this in
 mind, it's what we're going to use for the cache.
 
 You can leave the client with `exit`.
@@ -304,17 +313,19 @@ time curl http://localhost:8080/users
 
 ```txt
 [{"name":"jean","age":25},{"name":"marc","age":23}]
-real	0m3.022s
+real	0m3.018s
 ```
 
 ```txt
 [{"name":"jean","age":25},{"name":"marc","age":23}]
-real	0m0.007s
+real	0m0.008s
 ```
 
-The first call is still slow, it's the one that fills the cache, and the
-second one doesn't even take `10` milliseconds. Wait `10` seconds and it will
-be slow again, the key is gone.
+The first call is a cache miss (nothing into Redis, so it asks the slow
+database, `3` seconds), the second one is a cache hit (the answer is already
+into Redis) and it takes only a few milliseconds, that's the whole
+benefit of Redis: `3` seconds against `8` milliseconds for the same answer.
+Wait `10` seconds and it will be slow again, the key is gone.
 
 #### Empty the cache
 
@@ -374,11 +385,12 @@ will ask the database and fill the cache with the new list.
 >when it becomes false. A cache that is never emptied gives old data to your
 >users and you will search the bug into the wrong place.
 
-You can see what the API is asking to Redis, in live, using this command into
-another terminal:
+And now, relaunch the API and just launch the same 3 `curl` !
 
-```shell
-docker compose exec redis redis-cli MONITOR
-```
-
-And if you see `OK`, relaunch the API and just launch the same 3 `curl` !
+>[!NOTE]
+>When you are done, stop the containers to free their ports for the next
+>workshop (`-v` also deletes the data):
+>
+>```shell
+>docker compose down -v
+>```

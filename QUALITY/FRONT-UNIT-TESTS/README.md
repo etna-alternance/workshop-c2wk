@@ -14,6 +14,12 @@ browser: it uses `document`, it reacts to clicks, and it calls an API with
 `fetch`. Our tests run into Node.JS, without a browser and without the API, so
 we will have to fake both.
 
+Why test it at all ? A front breaks silently: a wrong url or a bad click
+handler is seen only by the user who clicks. A test with a fake browser and a
+fake API runs in a second, without any server, on every save. The price is the
+fakes: they can drift from the real browser or the real API, so they don't
+replace the end to end tests.
+
 In this workshop we will create a page with a counter served by Vite, test the
 counter with Vitest into a fake browser (`jsdom`), then test a list of users
 that comes from an API without launching any API, and find thanks to a test a
@@ -21,22 +27,22 @@ bug that lets anyone put HTML into our page.
 
 ### Workshop
 
-Initialize the Node.JS project creating the `package.json`:
+Let's initialize the Node.JS project and install Vite, it will serve the page
+of our front:
 
 ```shell
 npm init -y
 npm pkg set type=module
-```
-
-#### Define the page
-
-We need a front to test, so let's install Vite, it will serve our page:
-
-```shell
 npm i -D vite
 ```
 
-At the top of the project let's create an `index.html` file:
+`npm init -y` creates the `package.json`, `npm pkg set type=module` lets us
+use `import`, and `npm i -D vite` installs Vite as a dev dependency.
+
+#### Define the page
+
+We need a front to test, so at the top of the project let's create an
+`index.html` file:
 
 ```html
 <!doctype html>
@@ -90,7 +96,7 @@ npx vite
 ```
 
 ```txt
-  VITE v8.3.8  ready in 227 ms
+  VITE v8.4.2  ready in 132 ms
 
   ➜  Local:   http://localhost:5173/
   ➜  Network: use --host to expose
@@ -168,7 +174,7 @@ npm test
 ```
 
 ```txt
- DEV  v5.1.1 /home/etna/unit-test-front
+ DEV  v5.1.2 /home/etna/unit-test-front
 
  ❯ counter.test.js (1 test | 1 failed) 6ms
    × the counter starts at 0 5ms
@@ -286,7 +292,7 @@ watch mode, Vitest relaunches the tests each time you save a file.
 #### Test a click
 
 Now the interesting part of a front, what happens when the user clicks. At the
-end of the `counter.test.js`:
+end of the `counter.test.js`, after a blank line:
 
 ```js
 test('a click adds 1', () => {
@@ -383,31 +389,7 @@ its users change every day. Same as the bank into the Unit tests workshop, a
 unit test only tests our code, so we have to give a fake `fetch` to our
 function.
 
-The first idea is to do it by hand, `fetch` is only a global function, so
-let's replace it at the beginning of the test:
-
-```js
-test('the users are shown', async () => {
-    globalThis.fetch = async () => Response.json([
-        { name: 'jean' },
-        { name: 'marc' },
-    ])
-
-    const list = document.createElement('ul')
-
-    await showUsers(list)
-
-    expect(list.children.length).toBe(2)
-    expect(list.children[0].textContent).toBe('jean')
-})
-```
-
-Our fake `fetch` answers directly a `Response` with 2 users into its JSON, the
-same object that a real `fetch` gives. Save, it's green.
-
-It works, tho we have no idea of what our function asked: it can call the
-wrong url, or call it 3 times, our fake answers anyway. Vitest has a `vi`
-object for that, let's look into the
+Vitest has a `vi` object for that, let's look into the
 [Mocking Globals](https://vitest.dev/guide/mocking/globals) page:
 
 > You can mock global variables that are not present with `jsdom` or `node`
@@ -417,7 +399,7 @@ object for that, let's look into the
 > https://vitest.dev/guide/mocking/globals
 
 So we create our fake with `vi.fn`, the same idea as the `mock.fn` of Node.JS,
-and we put it in place of `fetch` with `vi.stubGlobal`. Here is the whole
+and we put it in place of `fetch` with `vi.stubGlobal`, here is the whole
 `users.test.js`:
 
 ```js
@@ -466,7 +448,8 @@ Received:
 Number of calls: 1
 ```
 
-Our version by hand would have stayed green here. Put the `/users` back.
+A plain fake `fetch` would have answered the same 2 users whatever the url, and
+the test would have stayed green. Put the `/users` back.
 
 >[!NOTE]
 >Vitest doesn't put the real `fetch` back after the test, the doc says it:
@@ -481,7 +464,8 @@ Our version by hand would have stayed green here. Put the `/users` back.
 
 Until now we tested names like `jean`, tho a name comes from the API, so from
 another user, and they can write whatever they want into it. Let's add a test
-with a name that is also HTML, at the end of the `users.test.js`:
+with a name that is also HTML, at the end of the `users.test.js`, after a
+blank line:
 
 ```js
 test('a name is shown as text, not as HTML', async () => {
@@ -568,9 +552,10 @@ test will tell them.
 
 #### Launch once
 
-The watch mode is for us, while we code. Before pushing, or into a CI, we want
-the tests launched one time with an answer, it's the `run` command. Leave the
-watch mode with `q`, and if everything is green, just launch it !
+The watch mode is for us, while we code. Before pushing, or into a CI (a machine
+that launches the tests on each push), we want the tests launched one time with
+an answer, it's the `run` command. Leave the watch mode with `q`, and if
+everything is green, just launch it !
 
 ```shell
 npx vitest run
