@@ -17,6 +17,7 @@ __pycache__/
 
 # Editors
 .idea/
+.openidea/
 .vscode/
 *.swp
 *.save
@@ -35,3 +36,8 @@ __pycache__/
 /GIT/WG-ERWANNW/
 
 /IA
+
+# Personal notes and practice copies of the workshops
+/tmp
+/*/*/workshop/
+/*/*/workshop2/
